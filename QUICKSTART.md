@@ -2,6 +2,8 @@
 
 ## Installation
 
+Requires Node.js 24+.
+
 ```bash
 npm install
 npm run build
@@ -21,16 +23,6 @@ npm run capture -- example --viewports desktop,mobile
 
 # From file
 npm run capture -- example --source file --input urls.txt --viewports desktop
-```
-
-### 3. Record Videos
-```bash
-npm run record -- example --viewport desktop --scroll-speed 100 --fps 30
-```
-
-### 4. Generate PDFs
-```bash
-npm run pdf -- example --source file --input urls.txt
 ```
 
 ## Configuration
@@ -55,6 +47,4 @@ npm run crawl -- mysite
 ## Output
 
 - Screenshots: `output/screenshots/`
-- Videos: `output/videos/`
-- PDFs: `output/pdfs/`
 - Crawl results: `data/urls.txt`

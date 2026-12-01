@@ -1,50 +1,51 @@
 {
   "name": "browser-capture-cli",
   "version": "1.0.0",
-  "description": "Automated website crawling, screenshot capture, video recording, and PDF generation using TypeScript + Puppeteer",
+  "description": "Automated website crawling and screenshot capture using TypeScript + Puppeteer",
   "main": "dist/index.js",
   "bin": {
     "browser-capture": "dist/index.js",
     "crawl": "dist/cli/crawl.js",
-    "capture": "dist/cli/capture.js",
-    "record": "dist/cli/record.js",
-    "pdf": "dist/cli/pdf.js"
+    "capture": "dist/cli/capture.js"
   },
   "scripts": {
-    "build": "tsc",
-    "dev": "tsc --watch",
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
     "clean": "rm -rf dist",
-    "lint": "eslint src --ext .ts",
-    "format": "prettier --write \"src/**/*.ts\"",
-    "crawl": "ts-node src/cli/crawl.ts",
-    "capture": "ts-node src/cli/capture.ts",
-    "record": "ts-node src/cli/record.ts",
-    "pdf": "ts-node src/cli/pdf.ts"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write \"{src,test}/**/*.ts\"",
+    "format:check": "prettier --check \"{src,test}/**/*.ts\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "crawl": "tsx src/cli/crawl.ts",
+    "capture": "tsx src/cli/capture.ts"
   },
   "keywords": [
     "puppeteer",
     "screenshot",
     "crawler",
-    "pdf",
-    "video",
     "automation",
     "cli"
   ],
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "puppeteer": "^23.11.1"
+    "puppeteer": "^25.19.0"
   },
   "devDependencies": {
-    "@types/node": "^20.11.0",
-    "@typescript-eslint/eslint-plugin": "^6.19.0",
-    "@typescript-eslint/parser": "^6.19.0",
-    "eslint": "^8.56.0",
-    "prettier": "^3.2.4",
-    "ts-node": "^10.9.2",
-    "typescript": "^5.3.3"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.4",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=24.0.0"
   }
 }

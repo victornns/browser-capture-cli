@@ -8,7 +8,7 @@ import { USER_AGENT, DEFAULT_BROWSER_CONFIG } from '../config/defaults';
 
 export async function setupPage(page: Page, viewport?: Viewport): Promise<void> {
   // Set user agent
-  await page.setUserAgent(USER_AGENT);
+  await page.setUserAgent({ userAgent: USER_AGENT });
 
   // Set viewport if provided
   if (viewport) {

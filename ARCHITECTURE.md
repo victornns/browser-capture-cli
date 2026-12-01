@@ -2,7 +2,7 @@
 
 ## Visão Geral
 
-CLI de automação de browser para crawling, screenshots, vídeos e PDFs usando TypeScript e Puppeteer.
+CLI de automação de browser para crawling e screenshots usando TypeScript e Puppeteer.
 
 ## Estrutura do Projeto
 
@@ -14,10 +14,11 @@ browser-capture-cli/
 │   ├── config/           # Configurações
 │   ├── types/            # Definições TypeScript
 │   └── utils/            # Funções utilitárias
+├── test/                 # Testes (Vitest)
+│   ├── url.test.ts       # Unitários dos utilitários de URL
+│   └── smoke/            # Smoke test com Chromium real + servidor HTTP local
 ├── output/               # Outputs gerados
-│   ├── screenshots/
-│   ├── videos/
-│   └── pdfs/
+│   └── screenshots/
 └── data/                 # Arquivos de dados
     └── urls.txt
 ```
@@ -27,12 +28,12 @@ browser-capture-cli/
 ### CLI (`src/cli/`)
 - Parseia argumentos de linha de comando
 - Orquestra funcionalidades core
-- Arquivos: `crawl.ts`, `capture.ts`, `record.ts`, `pdf.ts`
+- Arquivos: `crawl.ts`, `capture.ts`
 
 ### Core (`src/core/`)
 - Lógica de negócio independente do CLI
-- Gerencia browser, páginas, crawling, screenshots, vídeos, PDFs
-- Arquivos: `browser.ts`, `page-setup.ts`, `crawler.ts`, `screenshot.ts`, `recorder.ts`, `pdf.ts`
+- Gerencia browser, páginas, crawling e screenshots
+- Arquivos: `browser.ts`, `page-setup.ts`, `crawler.ts`, `screenshot.ts`, `url-source.ts`
 
 ### Config (`src/config/`)
 - Configurações centralizadas
@@ -46,8 +47,12 @@ browser-capture-cli/
 
 1. **Crawl**: Input → Config → Browser → Extrair Links → Salvar URLs
 2. **Capture**: Input → URLs → Browser → Screenshot por URL/Viewport → Salvar
-3. **Record**: Input → URLs → Browser → Scroll → Frames → FFmpeg → Vídeo
-4. **PDF**: Input → URLs → Browser → Gerar PDF → Salvar
+
+## Segurança do Chromium
+
+O Chromium é iniciado com sandbox, web security e isolamento de sites ativos (padrões do Chrome).
+Não adicione flags como `--no-sandbox`, `--disable-web-security` ou
+`--disable-features=IsolateOrigins,site-per-process`. O smoke test verifica a ausência delas.
 
 ## Princípios de Design
 
@@ -71,15 +76,18 @@ Editar `src/config/viewports.ts`
 
 ## Dependências
 
+- **Runtime**: Node.js 24 LTS
 - **Produção**: puppeteer
-- **Dev**: typescript, eslint, prettier
-- **Externa**: ffmpeg (apenas para vídeos)
+- **Dev**: typescript, eslint (flat config) + typescript-eslint, prettier, tsx, vitest
 
-## Build
+## Scripts
 
 ```bash
-npm run dev      # Desenvolvimento
-npm run build    # Produção
-npm run lint     # Linting
-npm run format   # Formatação
+npm run dev           # Build em modo watch
+npm run build         # Build de produção (tsconfig.build.json → dist/)
+npm run typecheck     # tsc --noEmit (src + test)
+npm run lint          # ESLint
+npm run format        # Prettier (write)
+npm run format:check  # Prettier (check)
+npm test              # Vitest
 ```

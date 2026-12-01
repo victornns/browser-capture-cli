@@ -7,12 +7,10 @@
 
 import { crawlCommand } from './cli/crawl';
 import { captureCommand } from './cli/capture';
-import { recordCommand } from './cli/record';
-import { pdfCommand } from './cli/pdf';
 import { listSites } from './config/sites';
 import { VIEWPORTS } from './config/viewports';
 
-const COMMANDS = ['crawl', 'capture', 'record', 'pdf', 'help'];
+const COMMANDS = ['crawl', 'capture', 'help'];
 
 function showHelp(): void {
   console.log(`
@@ -24,9 +22,7 @@ Usage: browser-capture <command> [options]
 Commands:
   crawl <site>           Crawl a website and save discovered URLs
   capture <site>         Capture screenshots in multiple viewports
-  record <site>          Record full-page videos with smooth scrolling
-  pdf <site>             Generate print-style PDFs
-  help                   Show this help message
+  help                  Show this help message
 
 Available Sites:
   ${listSites().join(', ')}
@@ -37,8 +33,7 @@ Available Viewports:
 Examples:
   browser-capture crawl example --max-depth 2
   browser-capture capture example --viewports desktop,mobile
-  browser-capture record example --viewport desktop --scroll-speed 100
-  browser-capture pdf example --source file --input data/urls.txt
+  browser-capture capture example --source file --input data/urls.txt
 
 For more information on a specific command:
   browser-capture <command> --help
@@ -70,16 +65,10 @@ async function main(): Promise<void> {
   // The individual command files will handle their own argument parsing
   switch (command) {
     case 'crawl':
-      await import('./cli/crawl');
+      await import('./cli/crawl.js');
       break;
     case 'capture':
-      await import('./cli/capture');
-      break;
-    case 'record':
-      await import('./cli/record');
-      break;
-    case 'pdf':
-      await import('./cli/pdf');
+      await import('./cli/capture.js');
       break;
   }
 }
@@ -93,4 +82,4 @@ if (require.main === module) {
 }
 
 // Export for programmatic use
-export { crawlCommand, captureCommand, recordCommand, pdfCommand };
+export { crawlCommand, captureCommand };

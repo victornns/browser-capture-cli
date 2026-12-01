@@ -1,19 +1,24 @@
 # Browser Capture CLI
 
-Automated website crawling, screenshot capture, video recording, and PDF generation using **TypeScript + Puppeteer**.
+Automated website crawling and screenshot capture using **TypeScript + Puppeteer**.
 
 ## Features
 
 - **Crawling**: Automatically discover all pages on a website
 - **Screenshots**: Capture full-page screenshots in multiple viewports (mobile, tablet, desktop, 4K)
-- **Video Recording**: Record smooth-scrolling videos of entire pages
-- **PDF Generation**: Create print-style PDFs with clickable links
 
 ## Installation
 
 ```bash
 npm install
 npm run build
+```
+
+`npm install` also downloads the Chrome for Testing build that matches the installed Puppeteer version
+(stored in `~/.cache/puppeteer`). To reinstall it manually:
+
+```bash
+npx puppeteer browsers install chrome
 ```
 
 ## Usage
@@ -26,12 +31,6 @@ npm run crawl -- example --max-depth 2
 
 # Capture screenshots
 npm run capture -- example --viewports desktop,mobile
-
-# Record videos (requires ffmpeg)
-npm run record -- example --viewport desktop --scroll-speed 100
-
-# Generate PDFs
-npm run pdf -- example
 ```
 
 ### Using URL Files
@@ -63,26 +62,32 @@ export const SITES: Record<string, SiteConfig> = {
 
 ## Requirements
 
-- **Node.js**: >= 18.0.0
-- **FFmpeg**: Required for video recording
+- **Node.js**: >= 24 (LTS). An `.nvmrc` is provided.
+
+Chromium runs with its default sandbox, web security and site isolation enabled.
+
+## Development
 
 ```bash
-# macOS
-brew install ffmpeg
-
-# Ubuntu/Debian
-sudo apt-get install ffmpeg
+npm run typecheck     # Type checking (tsc --noEmit)
+npm run lint          # ESLint (flat config)
+npm run format:check  # Prettier check
+npm test              # Vitest: URL unit tests + real Chromium smoke test (local HTTP server)
+npm run build         # Compile to dist/
 ```
+
+The smoke test launches the Puppeteer-managed Chrome and needs no external network access.
 
 ## Project Structure
 
 ```
 src/
-  cli/          # CLI commands
-  core/         # Core logic (browser, crawler, capture)
+  cli/          # CLI commands (crawl, capture)
+  core/         # Core logic (browser, crawler, screenshots)
   config/       # Site and viewport configs
   types/        # TypeScript definitions
   utils/        # Utilities
+test/           # Vitest tests (unit + smoke)
 ```
 
 ## License

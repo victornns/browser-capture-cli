@@ -31,23 +31,6 @@ export interface CaptureOptions {
   output?: string;
 }
 
-export interface RecordOptions {
-  site: string;
-  source: 'crawl' | 'file';
-  inputFile?: string;
-  viewport?: string;
-  output?: string;
-  scrollSpeed?: number;
-  fps?: number;
-}
-
-export interface PdfOptions {
-  site: string;
-  source: 'crawl' | 'file';
-  inputFile?: string;
-  output?: string;
-}
-
 export interface BrowserConfig {
   headless: boolean;
   defaultTimeout: number;

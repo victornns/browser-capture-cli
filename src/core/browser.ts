@@ -1,4 +1,4 @@
-import puppeteer, { Browser, PuppeteerLaunchOptions } from 'puppeteer';
+import puppeteer, { Browser, LaunchOptions } from 'puppeteer';
 import { BrowserConfig } from '../types/config';
 import { DEFAULT_BROWSER_CONFIG } from '../config/defaults';
 import * as log from '../utils/log';
@@ -17,15 +17,11 @@ export async function launchBrowser(config: Partial<BrowserConfig> = {}): Promis
 
   log.info('Launching browser...');
 
-  const options: PuppeteerLaunchOptions = {
+  // Chromium runs with its default sandbox, web security and site isolation.
+  // Do not add flags that weaken them (e.g. --no-sandbox, --disable-web-security).
+  const options: LaunchOptions = {
     headless: finalConfig.headless,
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-web-security',
-      '--disable-features=IsolateOrigins,site-per-process',
-    ],
+    args: ['--disable-dev-shm-usage'],
   };
 
   const browser = await puppeteer.launch(options);
