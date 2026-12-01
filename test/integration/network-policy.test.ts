@@ -2,7 +2,8 @@ import type { Browser, BrowserContext } from 'puppeteer';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { navigate, preparePage } from '../../src/browser/page.js';
 import { launchBrowser, withPage } from '../../src/browser/session.js';
-import { DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from '../../src/config/defaults.js';
+import { DEFAULT_RUN_SETTINGS } from '../../src/config/defaults.js';
+import { resolveTargetSettings } from '../../src/config/resolve.js';
 import type { ResolvedTargetSettings } from '../../src/config/types.js';
 import { BrowserCaptureError } from '../../src/errors.js';
 import { createNetworkGuard } from '../../src/security/network.js';
@@ -19,12 +20,10 @@ describe('network policy enforcement in Chromium', () => {
   let context: BrowserContext;
   const lookup = async (host: string) => (host === 'public.test' ? ['203.0.113.10'] : []);
 
-  const settings = (allowPrivateNetwork: boolean): ResolvedTargetSettings => ({
-    ...DEFAULT_TARGET_SETTINGS,
-    crawl: { ...DEFAULT_TARGET_SETTINGS.crawl },
-    viewports: ['desktop'],
-    network: { allowPrivateNetwork },
-  });
+  const settings = (allowPrivateNetwork: boolean): ResolvedTargetSettings =>
+    resolveTargetSettings(new URL('http://public.test/'), {
+      explicit: { network: { allowPrivateNetwork } },
+    });
 
   const publicUrl = (path: string) => `http://public.test:${server.port}${path}`;
 

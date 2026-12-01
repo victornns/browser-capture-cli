@@ -1,12 +1,15 @@
 import { normalizeUrl } from '../crawler/url.js';
 import { DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from './defaults.js';
+import { TARGET_SETTING_KEYS } from './schema.js';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
+  MergedTargetSettings,
   ResolvedRunSettings,
   ResolvedTargetSettings,
   TargetSettings,
 } from './types.js';
+import { resolveViewports } from './viewports.js';
 
 type DeepPartial<T> = T extends unknown[]
   ? T
@@ -62,17 +65,13 @@ export function mergeSettings<T>(base: T, ...layers: Array<DeepPartial<T> | unde
 }
 
 /** Extracts target-level keys and normalizes the `crawl: boolean` shorthand. */
-function toTargetLayer(settings?: TargetSettings): DeepPartial<ResolvedTargetSettings> | undefined {
+function toTargetLayer(settings?: TargetSettings): DeepPartial<MergedTargetSettings> | undefined {
   if (!settings) return undefined;
-  const { viewports, userAgent, navigationTimeout, timeout, crawl, network } = settings;
-  return {
-    viewports,
-    userAgent,
-    navigationTimeout,
-    timeout,
-    crawl: typeof crawl === 'boolean' ? { enabled: crawl } : crawl,
-    network,
-  };
+  const layer: Record<string, unknown> = {};
+  for (const key of TARGET_SETTING_KEYS) layer[key] = settings[key];
+  const { crawl } = settings;
+  layer.crawl = typeof crawl === 'boolean' ? { enabled: crawl } : crawl;
+  return layer as DeepPartial<MergedTargetSettings>;
 }
 
 export function findDomainSettings(
@@ -110,18 +109,28 @@ export interface TargetSettingsLayers {
 /**
  * Resolves the settings for one URL. Precedence, highest first:
  * explicit options > per-URL > domain > global config > internal defaults.
+ * Viewports are resolved last and validated against the resolved limits.
+ * @throws {ConfigError} for duplicate viewport names or viewports above the limits.
  */
-export function resolveTargetSettings(
+export function mergeTargetSettings(
   url: URL,
   layers: TargetSettingsLayers = {}
-): ResolvedTargetSettings {
-  return mergeSettings<ResolvedTargetSettings>(
+): MergedTargetSettings {
+  return mergeSettings<MergedTargetSettings>(
     DEFAULT_TARGET_SETTINGS,
     toTargetLayer(layers.config),
     toTargetLayer(findDomainSettings(layers.config?.domains, url.hostname)),
     ...(layers.urlSettings ?? []).map(toTargetLayer),
     toTargetLayer(layers.explicit)
   );
+}
+
+export function resolveTargetSettings(
+  url: URL,
+  layers: TargetSettingsLayers = {}
+): ResolvedTargetSettings {
+  const merged = mergeTargetSettings(url, layers);
+  return { ...merged, viewports: resolveViewports(merged.viewports, merged.limits) };
 }
 
 /**

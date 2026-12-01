@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserContext, Page } from 'puppeteer';
 import { navigate, preparePage } from '../browser/page.js';
 import { withPage } from '../browser/session.js';
+import { CRAWLER_BLOCKED_RESOURCE_TYPES } from '../config/defaults.js';
 import type { ResolvedTargetSettings } from '../config/types.js';
 import { type OperationError, toOperationError } from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
@@ -65,7 +66,9 @@ export async function crawlFrom(
 
     try {
       const links = await withPage(options.context, async (page) => {
-        const diagnostics = await preparePage(page, settings, options.guard);
+        const diagnostics = await preparePage(page, settings, options.guard, {
+          blockedResourceTypes: CRAWLER_BLOCKED_RESOURCE_TYPES,
+        });
         await navigate(page, normalized, diagnostics);
 
         const crawled: CrawledPage = {

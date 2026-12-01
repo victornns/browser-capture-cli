@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../src/cli/program.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
@@ -174,9 +175,64 @@ describe('CLI', () => {
       );
       const { code } = await run(['capture', '-c', config]);
       expect(code).toBe(0);
-      expect(fs.readdirSync(dir).filter((f) => f.endsWith('.png'))).toEqual([
+      // Default viewports: all four presets.
+      expect(
+        fs
+          .readdirSync(dir)
+          .filter((f) => f.endsWith('.png'))
+          .sort()
+      ).toEqual([
         'contact-desktop.png',
+        'contact-mobile.png',
+        'contact-tablet.png',
+        'contact-wide.png',
       ]);
+    });
+
+    it('exports several formats, custom viewports and viewport-only captures', async () => {
+      const { code, stderr } = await run([
+        'capture',
+        server.url('/'),
+        '--formats',
+        'png,webp,avif',
+        '--viewports',
+        'desktop,og=1200x630@2',
+        '--no-full-page',
+        '--webp-quality',
+        '70',
+        '--avif-quality',
+        '50',
+        '-o',
+        dir,
+        '--allow-private-network',
+      ]);
+      expect(code).toBe(0);
+      expect(stderr).toContain('files: 6/6 written');
+      expect(fs.readdirSync(dir).sort()).toEqual([
+        'index-desktop.avif',
+        'index-desktop.png',
+        'index-desktop.webp',
+        'index-og.avif',
+        'index-og.png',
+        'index-og.webp',
+      ]);
+      const og = await sharp(path.join(dir, 'index-og.webp')).metadata();
+      expect([og.width, og.height]).toEqual([2400, 1260]);
+      const desktop = await sharp(path.join(dir, 'index-desktop.avif')).metadata();
+      expect([desktop.width, desktop.height]).toEqual([1440, 900]);
+    });
+
+    it.each([
+      [['--formats', 'jpeg'], 'unknown format'],
+      [['--viewports', 'og=1200'], 'malformed custom viewport'],
+      [['--viewports', 'og=10x10'], 'custom viewport below the minimum size'],
+      [['--viewports', 'a=800x600,A=900x600'], 'duplicate viewport names'],
+      [['--viewports', 'big=7680x4000@4'], 'viewport above the resource limits'],
+      [['--webp-quality', '0'], 'quality out of range'],
+    ])('exits 2 for invalid capture flags: %j (%s)', async (flags) => {
+      // Rejected during argument parsing or option validation, before any network access.
+      const { code } = await run(['capture', 'https://example.com/', ...flags]);
+      expect(code).toBe(2);
     });
 
     it('exits 130 when interrupted', async () => {

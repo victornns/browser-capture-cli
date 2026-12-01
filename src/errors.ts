@@ -1,8 +1,31 @@
 /**
- * Error codes attached to per-operation failures (returned in results, never thrown).
+ * Error codes attached to definitive per-operation failures (returned in results, never thrown).
  */
 export type OperationErrorCode =
-  'INVALID_URL' | 'BLOCKED_URL' | 'NAVIGATION_FAILED' | 'CAPTURE_FAILED' | 'OUTPUT_PATH_REJECTED';
+  | 'INVALID_URL'
+  | 'BLOCKED_URL'
+  | 'NAVIGATION_FAILED'
+  | 'SELECTOR_TIMEOUT'
+  | 'CAPTURE_FAILED'
+  | 'EXPORT_FAILED'
+  | 'OUTPUT_PATH_REJECTED';
+
+/**
+ * Recoverable conditions: the capture still succeeds, but may be incomplete or imperfect.
+ */
+export type CaptureWarningCode =
+  | 'NETWORK_IDLE_TIMEOUT'
+  | 'FONTS_TIMEOUT'
+  | 'IMAGES_TIMEOUT'
+  | 'LAYOUT_UNSTABLE'
+  | 'AUTOSCROLL_LIMIT'
+  | 'PAGE_TRUNCATED'
+  | 'FILENAME_COLLISION';
+
+export interface CaptureWarning {
+  code: CaptureWarningCode;
+  message: string;
+}
 
 /**
  * Error codes of errors thrown by the public API.
@@ -62,7 +85,9 @@ const OPERATION_CODES: ReadonlySet<string> = new Set<OperationErrorCode>([
   'INVALID_URL',
   'BLOCKED_URL',
   'NAVIGATION_FAILED',
+  'SELECTOR_TIMEOUT',
   'CAPTURE_FAILED',
+  'EXPORT_FAILED',
   'OUTPUT_PATH_REJECTED',
 ]);
 

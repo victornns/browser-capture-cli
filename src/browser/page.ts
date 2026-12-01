@@ -1,6 +1,5 @@
-import type { HTTPRequest, Page } from 'puppeteer';
-import { BLOCKED_RESOURCE_TYPES } from '../config/defaults.js';
-import type { ResolvedTargetSettings, Viewport } from '../config/types.js';
+import type { Browser, HTTPRequest, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
+import type { ColorScheme, ResolvedTargetSettings, Viewport } from '../config/types.js';
 import { BrowserCaptureError, errorMessage } from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
 
@@ -11,31 +10,67 @@ export interface PageDiagnostics {
   navigationBlockReason?: string;
 }
 
+export type PageSettings = Pick<
+  ResolvedTargetSettings,
+  'userAgent' | 'navigationTimeout' | 'timeout' | 'network'
+>;
+
+export interface PreparePageOptions {
+  viewport?: Viewport;
+  colorScheme?: ColorScheme;
+  /** Resource types to abort (the crawler skips fonts/media; screenshots load everything). */
+  blockedResourceTypes?: ReadonlySet<string>;
+}
+
+const browserUserAgents = new WeakMap<Browser, Promise<string>>();
+
+/**
+ * The installed Chromium's own user agent, without the "Headless" marker,
+ * so pages render as they would in the same Chrome version.
+ */
+export function defaultUserAgent(browser: Browser): Promise<string> {
+  let userAgent = browserUserAgents.get(browser);
+  if (!userAgent) {
+    userAgent = browser.userAgent().then((ua) => ua.replace(/HeadlessChrome\//g, 'Chrome/'));
+    browserUserAgents.set(browser, userAgent);
+  }
+  return userAgent;
+}
+
 /**
  * Configures a page and enforces the network policy on every request.
  */
 export async function preparePage(
   page: Page,
-  settings: ResolvedTargetSettings,
+  settings: PageSettings,
   guard: NetworkGuard,
-  viewport?: Viewport
+  options: PreparePageOptions = {}
 ): Promise<PageDiagnostics> {
   const diagnostics: PageDiagnostics = { blockedRequests: [] };
+  const { viewport, colorScheme, blockedResourceTypes } = options;
 
-  await page.setUserAgent({ userAgent: settings.userAgent });
+  const userAgent =
+    viewport?.userAgent ?? settings.userAgent ?? (await defaultUserAgent(page.browser()));
+  await page.setUserAgent({ userAgent });
+
   if (viewport) {
     await page.setViewport({
       width: viewport.width,
       height: viewport.height,
-      deviceScaleFactor: 1,
+      deviceScaleFactor: viewport.deviceScaleFactor,
+      isMobile: viewport.isMobile,
+      hasTouch: viewport.hasTouch,
     });
+  }
+  if (colorScheme) {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: colorScheme }]);
   }
   page.setDefaultNavigationTimeout(settings.navigationTimeout);
   page.setDefaultTimeout(settings.timeout);
 
   await page.setRequestInterception(true);
   page.on('request', (request) => {
-    void handleRequest(page, request, settings, guard, diagnostics);
+    void handleRequest(page, request, settings, guard, diagnostics, blockedResourceTypes);
   });
 
   return diagnostics;
@@ -44,14 +79,15 @@ export async function preparePage(
 async function handleRequest(
   page: Page,
   request: HTTPRequest,
-  settings: ResolvedTargetSettings,
+  settings: PageSettings,
   guard: NetworkGuard,
-  diagnostics: PageDiagnostics
+  diagnostics: PageDiagnostics,
+  blockedResourceTypes: ReadonlySet<string> | undefined
 ): Promise<void> {
   try {
     if (request.isInterceptResolutionHandled()) return;
 
-    if (BLOCKED_RESOURCE_TYPES.has(request.resourceType())) {
+    if (blockedResourceTypes?.has(request.resourceType())) {
       await request.abort();
       return;
     }
@@ -77,10 +113,11 @@ async function handleRequest(
 export async function navigate(
   page: Page,
   url: string,
-  diagnostics: PageDiagnostics
+  diagnostics: PageDiagnostics,
+  waitUntil: PuppeteerLifeCycleEvent = 'networkidle2'
 ): Promise<void> {
   try {
-    await page.goto(url, { waitUntil: 'networkidle2' });
+    await page.goto(url, { waitUntil });
   } catch (error) {
     if (diagnostics.navigationBlockReason) {
       throw new BrowserCaptureError(

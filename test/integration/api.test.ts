@@ -5,6 +5,7 @@ import puppeteer, { type Browser } from 'puppeteer';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   capture,
+  type CaptureOptions,
   ConfigError,
   crawl,
   InputError,
@@ -13,7 +14,9 @@ import {
 } from '../../src/index.js';
 import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
 
-const LOCAL = { network: { allowPrivateNetwork: true } } as const;
+const PRIVATE_NETWORK: CaptureOptions = { network: { allowPrivateNetwork: true } };
+/** Most tests capture one viewport without the extra delay to stay fast. */
+const LOCAL: CaptureOptions = { ...PRIVATE_NETWORK, viewports: ['desktop'], delay: 0 };
 
 describe('public API (real Chromium + local server)', () => {
   let server: TestServer;
@@ -44,25 +47,52 @@ describe('public API (real Chromium + local server)', () => {
   });
 
   describe('capture()', () => {
-    it('captures a single URL with zero configuration besides the local-network opt-in', async () => {
-      const result = await capture(server.url('/'), { ...LOCAL, output: outputDir });
+    it('captures a single URL with the default viewports and format', async () => {
+      const result = await capture(server.url('/'), { ...PRIVATE_NETWORK, output: outputDir });
 
       expect(result.ok).toBe(true);
       expect(result.outputDir).toBe(path.resolve(outputDir));
       expect(result.stats).toEqual({
         targets: 1,
         pages: 1,
-        screenshots: 1,
-        succeeded: 1,
+        screenshots: 4,
+        succeeded: 4,
         failed: 0,
+        partial: 0,
         rejected: 0,
+        files: 4,
+        filesWritten: 4,
+        filesFailed: 0,
+        warnings: 0,
       });
       expect(result.crawl).toBeUndefined();
 
-      const shot = result.screenshots[0] as ScreenshotSuccess;
-      expect(shot).toMatchObject({ ok: true, url: server.url('/'), viewport: 'desktop' });
+      expect(result.screenshots.map((s) => [s.viewport, s.width, s.height])).toEqual([
+        ['mobile', 420, 1500],
+        ['tablet', 768, 1500],
+        ['desktop', 1440, 1500],
+        ['wide', 1920, 1500],
+      ]);
+
+      const shot = result.screenshots[2] as ScreenshotSuccess;
+      expect(shot).toMatchObject({
+        ok: true,
+        status: 'success',
+        url: server.url('/'),
+        viewport: 'desktop',
+      });
       expect(shot.path).toBe(path.join(path.resolve(outputDir), 'index-desktop.png'));
-      expect(pngSize(fs.readFileSync(shot.path))).toEqual({ width: 1920, height: 1500 });
+      expect(shot.files).toEqual([
+        expect.objectContaining({
+          status: 'success',
+          format: 'png',
+          path: shot.path,
+          width: 1440,
+          height: 1500,
+        }),
+      ]);
+      expect(pngSize(fs.readFileSync(shot.path))).toEqual({ width: 1440, height: 1500 });
+      expect(result.files).toHaveLength(4);
       expect(typeof shot.durationMs).toBe('number');
       expect(Date.parse(result.startedAt)).not.toBeNaN();
     });
@@ -75,7 +105,8 @@ describe('public API (real Chromium + local server)', () => {
           { url: server.url('/contact'), viewports: ['mobile', 'tablet'] },
           server.url('/#duplicate'),
         ],
-        { ...LOCAL, output: outputDir }
+        // Per-URL settings override the global config (but not explicit options).
+        { ...PRIVATE_NETWORK, config: { viewports: ['desktop'], delay: 0 }, output: outputDir }
       );
 
       expect(result.ok).toBe(true);
@@ -145,17 +176,17 @@ describe('public API (real Chromium + local server)', () => {
     });
 
     it('applies domain configuration and lets explicit options override it', async () => {
-      const config = { domains: { '127.0.0.1': { viewports: ['mobile' as const] } } };
+      const config = { delay: 0, domains: { '127.0.0.1': { viewports: ['mobile' as const] } } };
 
       const fromDomain = await capture(server.url('/about'), {
-        ...LOCAL,
+        ...PRIVATE_NETWORK,
         config,
         output: outputDir,
       });
       expect(fromDomain.screenshots.map((s) => s.viewport)).toEqual(['mobile']);
 
       const explicit = await capture(server.url('/about'), {
-        ...LOCAL,
+        ...PRIVATE_NETWORK,
         config,
         viewports: ['tablet'],
         output: outputDir,
@@ -168,6 +199,8 @@ describe('public API (real Chromium + local server)', () => {
         config: {
           output: outputDir,
           network: { allowPrivateNetwork: true },
+          viewports: ['desktop'],
+          delay: 0,
           urls: [server.url('/'), { url: server.url('/contact'), viewports: ['mobile'] }],
         },
       });

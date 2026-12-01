@@ -30,8 +30,26 @@ export function getFilenameFromUrl(url: string, extension: string = ''): string 
   }
 }
 
-/** `<path-segments>-<viewport>.png`, e.g. `docs-intro-desktop.png`. */
-export function screenshotFilename(url: string, viewport: string): string {
+/** File name without extension: `<path-segments>-<viewport>`, e.g. `docs-intro-desktop`. */
+export function screenshotStem(url: string, viewport: string): string {
   const base = getFilenameFromUrl(url, '.png').slice(0, -'.png'.length);
-  return `${base}-${viewport}.png`;
+  return `${base}-${viewport}`;
+}
+
+/**
+ * Reserves file stems for one run so that two captures never write the same file.
+ * Stems are compared case-insensitively (case-insensitive file systems); a colliding
+ * stem receives a numeric suffix (`-2`, `-3`, …). Each format then adds its own extension.
+ */
+export class FilenameRegistry {
+  readonly #used = new Set<string>();
+
+  reserve(stem: string): { stem: string; collided: boolean } {
+    let candidate = stem;
+    for (let n = 2; this.#used.has(candidate.toLowerCase()); n++) {
+      candidate = `${stem}-${n}`;
+    }
+    this.#used.add(candidate.toLowerCase());
+    return { stem: candidate, collided: candidate !== stem };
+  }
 }

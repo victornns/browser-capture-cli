@@ -18,15 +18,28 @@ export type {
 
 export { defineConfig } from './config/schema.js';
 export { loadConfig } from './config/load.js';
-export { DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS, VIEWPORTS } from './config/defaults.js';
+export {
+  DEFAULT_RUN_SETTINGS,
+  DEFAULT_TARGET_SETTINGS,
+  IMAGE_FORMATS,
+  VIEWPORTS,
+} from './config/defaults.js';
 export type {
+  AnimationMode,
   BrowserCaptureConfig,
   BrowserSettings,
+  CaptureLimits,
+  ColorScheme,
   CrawlSettings,
+  CustomViewport,
+  DeviceViewport,
+  ImageFormat,
   NetworkSettings,
+  QualitySettings,
   TargetSettings,
   UrlConfig,
   Viewport,
+  ViewportInput,
   ViewportName,
 } from './config/types.js';
 
@@ -38,6 +51,13 @@ export type {
   ScreenshotOutcome,
   ScreenshotSuccess,
 } from './screenshot/screenshot.js';
+export type { FileFailure, FileResult, FileSuccess } from './screenshot/export.js';
 
 export { BrowserCaptureError, ConfigError, InputError } from './errors.js';
-export type { OperationError, OperationErrorCode, ThrownErrorCode } from './errors.js';
+export type {
+  CaptureWarning,
+  CaptureWarningCode,
+  OperationError,
+  OperationErrorCode,
+  ThrownErrorCode,
+} from './errors.js';

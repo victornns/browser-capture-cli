@@ -6,6 +6,7 @@ import { DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from '../../src/config/
 import { loadConfig } from '../../src/config/load.js';
 import {
   mergeSettings,
+  mergeTargetSettings,
   resolveRunSettings,
   resolveTargetSettings,
 } from '../../src/config/resolve.js';
@@ -59,14 +60,16 @@ describe('mergeSettings', () => {
 
 describe('resolveTargetSettings', () => {
   const url = new URL('https://www.example.com/page');
+  const names = (settings: { viewports: Array<{ name: string }> }) =>
+    settings.viewports.map((viewport) => viewport.name);
 
   it('uses internal defaults with crawling and private networks disabled', () => {
+    expect(mergeTargetSettings(url)).toEqual(DEFAULT_TARGET_SETTINGS);
+    expect(mergeTargetSettings(url)).not.toBe(DEFAULT_TARGET_SETTINGS);
     const settings = resolveTargetSettings(url);
-    expect(settings).toEqual(DEFAULT_TARGET_SETTINGS);
     expect(settings.crawl.enabled).toBe(false);
     expect(settings.network.allowPrivateNetwork).toBe(false);
-    expect(settings.viewports).toEqual(['desktop']);
-    expect(settings).not.toBe(DEFAULT_TARGET_SETTINGS);
+    expect(names(settings)).toEqual(['mobile', 'tablet', 'desktop', 'wide']);
   });
 
   it('applies precedence: explicit > per-URL > domain > global > defaults', () => {
@@ -85,7 +88,7 @@ describe('resolveTargetSettings', () => {
       explicit: { userAgent: 'explicit' },
     });
 
-    expect(settings.viewports).toEqual(['mobile']); // global
+    expect(names(settings)).toEqual(['mobile']); // global
     expect(settings.timeout).toBe(1100); // domain
     expect(settings.navigationTimeout).toBe(2200); // per-URL
     expect(settings.userAgent).toBe('explicit'); // explicit
@@ -94,9 +97,9 @@ describe('resolveTargetSettings', () => {
 
   it('applies later per-URL layers over earlier ones', () => {
     const settings = resolveTargetSettings(url, {
-      urlSettings: [{ viewports: ['tablet'] }, undefined, { viewports: ['4k'] }],
+      urlSettings: [{ viewports: ['tablet'] }, undefined, { viewports: ['wide'] }],
     });
-    expect(settings.viewports).toEqual(['4k']);
+    expect(names(settings)).toEqual(['wide']);
   });
 
   it('lets an explicit false override an enabled setting', () => {
@@ -125,7 +128,7 @@ describe('resolveTargetSettings', () => {
     const settings = resolveTargetSettings(url, {
       config: { domains: { 'example.com': { viewports: ['tablet'] } } },
     });
-    expect(settings.viewports).toEqual(['desktop']);
+    expect(names(settings)).toEqual(['mobile', 'tablet', 'desktop', 'wide']);
   });
 
   it('does not modify the configuration objects', () => {
@@ -165,7 +168,20 @@ describe('parseConfig / defineConfig', () => {
       network: { allowPrivateNetwork: false },
       browser: { headless: true, args: [] },
       domains: { 'example.com': { viewports: ['tablet'] } },
-      urls: ['https://example.com/', { url: 'https://example.com/docs', viewports: ['4k'] }],
+      urls: ['https://example.com/', { url: 'https://example.com/docs', viewports: ['wide'] }],
+      formats: ['png', 'webp', 'avif'],
+      quality: { webp: 75, avif: 60 },
+      fullPage: false,
+      autoScroll: false,
+      waitForFonts: false,
+      waitForImages: false,
+      delay: 0,
+      waitForSelector: 'main',
+      hideSelectors: ['.cookie-banner'],
+      removeSelectors: ['#chat'],
+      animations: 'disable',
+      colorScheme: 'dark',
+      limits: { maxHeight: 8000, maxPixels: 20_000_000, scrollTimeout: 5000, readyTimeout: 3000 },
     });
     expect(parseConfig(config)).toEqual(config);
   });

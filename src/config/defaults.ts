@@ -1,6 +1,7 @@
 import type {
+  ImageFormat,
+  MergedTargetSettings,
   ResolvedRunSettings,
-  ResolvedTargetSettings,
   Viewport,
   ViewportName,
 } from './types.js';
@@ -9,21 +10,60 @@ import type {
  * Internal defaults (lowest precedence). All values live here.
  */
 
+function preset(name: ViewportName, width: number, height: number): Readonly<Viewport> {
+  return Object.freeze({
+    name,
+    width,
+    height,
+    deviceScaleFactor: 1,
+    emulation: 'responsive',
+    isMobile: false,
+    hasTouch: false,
+  });
+}
+
+/** Responsive viewport presets. */
 export const VIEWPORTS: Readonly<Record<ViewportName, Readonly<Viewport>>> = Object.freeze({
-  mobile: Object.freeze({ name: 'mobile', width: 375, height: 667 }),
-  tablet: Object.freeze({ name: 'tablet', width: 768, height: 1024 }),
-  desktop: Object.freeze({ name: 'desktop', width: 1920, height: 1080 }),
-  '4k': Object.freeze({ name: '4k', width: 3840, height: 2160 }),
+  mobile: preset('mobile', 420, 932),
+  tablet: preset('tablet', 768, 1024),
+  desktop: preset('desktop', 1440, 900),
+  wide: preset('wide', 1920, 1080),
 });
 
 export const VIEWPORT_NAMES = Object.keys(VIEWPORTS) as ViewportName[];
 
-export const DEFAULT_USER_AGENT =
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+export const IMAGE_FORMATS: readonly ImageFormat[] = Object.freeze(['png', 'webp', 'avif']);
 
-export const DEFAULT_TARGET_SETTINGS: Readonly<ResolvedTargetSettings> = deepFreeze({
-  viewports: ['desktop'],
-  userAgent: DEFAULT_USER_AGENT,
+/** Bounds enforced by validation. */
+export const VIEWPORT_BOUNDS = Object.freeze({
+  minSize: 100,
+  maxSize: 7680,
+  minScale: 0.5,
+  maxScale: 4,
+  maxViewports: 16,
+});
+
+export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreeze({
+  viewports: [...VIEWPORT_NAMES],
+  formats: ['png'],
+  quality: { webp: 90, avif: 80 },
+  fullPage: true,
+  autoScroll: true,
+  waitForFonts: true,
+  waitForImages: true,
+  delay: 500,
+  waitForSelector: undefined,
+  hideSelectors: [],
+  removeSelectors: [],
+  animations: 'allow',
+  colorScheme: 'light',
+  limits: {
+    maxHeight: 16_383,
+    maxPixels: 50_000_000,
+    scrollTimeout: 15_000,
+    readyTimeout: 10_000,
+  },
+  userAgent: undefined,
   navigationTimeout: 60_000,
   timeout: 30_000,
   crawl: {
@@ -47,8 +87,27 @@ export const DEFAULT_RUN_SETTINGS: Readonly<ResolvedRunSettings> = deepFreeze({
   },
 });
 
-/** Resource types aborted to speed up page loads. */
-export const BLOCKED_RESOURCE_TYPES: ReadonlySet<string> = new Set(['font', 'media', 'websocket']);
+/** AVIF chroma subsampling (full chroma resolution keeps text and UI edges sharp). */
+export const AVIF_CHROMA_SUBSAMPLING = '4:4:4';
+
+/**
+ * Resource types the crawler aborts to speed up link discovery.
+ * Screenshots load every resource (subject to the network policy).
+ */
+export const CRAWLER_BLOCKED_RESOURCE_TYPES: ReadonlySet<string> = new Set([
+  'font',
+  'media',
+  'websocket',
+]);
+
+/** Readiness tuning. */
+export const READINESS = Object.freeze({
+  networkIdleTime: 500,
+  networkIdleConcurrency: 2,
+  scrollStepDelay: 100,
+  stabilitySamples: 3,
+  stabilityInterval: 100,
+});
 
 /** Maximum time spent resolving a hostname for the network policy. */
 export const DNS_LOOKUP_TIMEOUT = 10_000;

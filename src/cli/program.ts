@@ -10,8 +10,11 @@ import {
   type CrawlSettings,
   crawl,
   InputError,
+  IMAGE_FORMATS,
+  type ImageFormat,
   loadConfig,
   readUrlFile,
+  type ViewportInput,
   VIEWPORTS,
   type ViewportName,
 } from '../index.js';
@@ -41,7 +44,11 @@ interface CommonOptions {
 
 interface CaptureCliOptions extends CommonOptions {
   output?: string;
-  viewports?: ViewportName[];
+  viewports?: ViewportInput[];
+  formats?: ImageFormat[];
+  webpQuality?: number;
+  avifQuality?: number;
+  fullPage?: boolean;
   crawl?: true;
 }
 
@@ -50,21 +57,59 @@ interface CrawlCliOptions extends CommonOptions {
 }
 
 const VIEWPORT_NAMES = Object.keys(VIEWPORTS) as ViewportName[];
+const CUSTOM_VIEWPORT = /^([A-Za-z0-9][A-Za-z0-9_-]{0,31})=(\d+)x(\d+)(?:@(\d+(?:\.\d+)?))?$/;
 
-function parseViewports(value: string): ViewportName[] {
-  const names = value
+function splitList(value: string): string[] {
+  const items = value
     .split(',')
-    .map((name) => name.trim())
+    .map((item) => item.trim())
     .filter(Boolean);
-  if (names.length === 0) throw new InvalidArgumentError('Expected at least one viewport.');
-  for (const name of names) {
-    if (!(VIEWPORT_NAMES as string[]).includes(name)) {
+  if (items.length === 0) throw new InvalidArgumentError('Expected at least one value.');
+  return items;
+}
+
+/**
+ * Viewport list: preset names and/or custom `name=WIDTHxHEIGHT[@SCALE]` entries,
+ * e.g. `mobile,desktop,og=1200x630@2`. Bounds and duplicates are validated by the API.
+ */
+export function parseViewports(value: string): ViewportInput[] {
+  return splitList(value).map((item): ViewportInput => {
+    if ((VIEWPORT_NAMES as string[]).includes(item)) return item as ViewportName;
+    const match = CUSTOM_VIEWPORT.exec(item);
+    if (!match) {
       throw new InvalidArgumentError(
-        `Unknown viewport "${name}". Available: ${VIEWPORT_NAMES.join(', ')}.`
+        `Invalid viewport "${item}". Use a preset (${VIEWPORT_NAMES.join(', ')}) ` +
+          'or name=WIDTHxHEIGHT[@SCALE], e.g. og=1200x630@2.'
+      );
+    }
+    const [, name, width, height, scale] = match;
+    return {
+      name: name!,
+      width: Number(width),
+      height: Number(height),
+      ...(scale ? { deviceScaleFactor: Number(scale) } : {}),
+    };
+  });
+}
+
+export function parseFormats(value: string): ImageFormat[] {
+  const formats = splitList(value);
+  for (const format of formats) {
+    if (!(IMAGE_FORMATS as readonly string[]).includes(format)) {
+      throw new InvalidArgumentError(
+        `Unknown format "${format}". Available: ${IMAGE_FORMATS.join(', ')}.`
       );
     }
   }
-  return [...new Set(names)] as ViewportName[];
+  return [...new Set(formats)] as ImageFormat[];
+}
+
+function parseQuality(value: string): number {
+  const quality = Number(value);
+  if (!/^\d+$/.test(value) || quality < 1 || quality > 100) {
+    throw new InvalidArgumentError('Expected an integer between 1 and 100.');
+  }
+  return quality;
 }
 
 function parseDepth(value: string): number {
@@ -99,10 +144,18 @@ async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO)
       : undefined;
 
   const reporter = createReporter(io.stderr);
+  const quality =
+    options.webpQuality !== undefined || options.avifQuality !== undefined
+      ? { webp: options.webpQuality, avif: options.avifQuality }
+      : undefined;
+
   const result = await capture(targets, {
     config,
     output: options.output,
     viewports: options.viewports,
+    formats: options.formats,
+    quality,
+    fullPage: options.fullPage,
     crawl: crawlSettings,
     network,
     signal: io.signal,
@@ -162,14 +215,24 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
   addCommonOptions(
     program
       .command('capture')
-      .description('capture full-page screenshots of URLs')
+      .description('capture screenshots of URLs')
       .argument('[urls...]', 'URLs to capture (default: "urls" from the config file)')
       .option('-o, --output <dir>', 'output directory (default: "output/screenshots")')
       .option(
         '-v, --viewports <list>',
-        `comma-separated viewports: ${VIEWPORT_NAMES.join(', ')} (default: "desktop")`,
+        `comma-separated presets (${VIEWPORT_NAMES.join(', ')}) and/or custom ` +
+          'name=WIDTHxHEIGHT[@SCALE] (default: all presets)',
         parseViewports
       )
+      .option(
+        '-f, --formats <list>',
+        `comma-separated formats: ${IMAGE_FORMATS.join(', ')} (default: "png")`,
+        parseFormats
+      )
+      .option('--webp-quality <n>', 'WebP quality 1-100 (default: 90)', parseQuality)
+      .option('--avif-quality <n>', 'AVIF quality 1-100 (default: 80)', parseQuality)
+      .option('--full-page', 'capture the full scrollable page (default)')
+      .option('--no-full-page', 'capture only the viewport')
       .option('--crawl', 'crawl each URL and capture the discovered pages')
   ).action(async (urls: string[], options: CaptureCliOptions) => {
     setExitCode(await runCapture(urls, options, io));

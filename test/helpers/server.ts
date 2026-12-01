@@ -5,6 +5,8 @@ export interface RouteResponse {
   status?: number;
   headers?: Record<string, string>;
   body?: string;
+  /** Delay before responding, in milliseconds. */
+  delay?: number;
 }
 
 export type Route = string | RouteResponse | ((origin: string) => RouteResponse);
@@ -16,7 +18,7 @@ export interface TestServer {
   url(path?: string): string;
   /** Request paths received, in order (`host + path` is in `requests`). */
   hits: string[];
-  requests: Array<{ host: string; path: string }>;
+  requests: Array<{ host: string; path: string; userAgent: string }>;
   close(): Promise<void>;
 }
 
@@ -27,13 +29,17 @@ export function html(title: string, body = ''): string {
 /** Starts an HTTP server on 127.0.0.1 with a random port. Unknown paths return 404. */
 export async function startServer(routes: Record<string, Route>): Promise<TestServer> {
   const hits: string[] = [];
-  const requests: Array<{ host: string; path: string }> = [];
+  const requests: Array<{ host: string; path: string; userAgent: string }> = [];
   let origin = '';
 
   const server = http.createServer((req, res) => {
     const path = req.url ?? '/';
     hits.push(path);
-    requests.push({ host: req.headers.host ?? '', path });
+    requests.push({
+      host: req.headers.host ?? '',
+      path,
+      userAgent: req.headers['user-agent'] ?? '',
+    });
 
     const route = routes[path];
     if (route === undefined) {
@@ -47,11 +53,16 @@ export async function startServer(routes: Record<string, Route>): Promise<TestSe
         : typeof route === 'function'
           ? route(origin)
           : route;
-    res.writeHead(response.status ?? 200, {
-      'Content-Type': 'text/html; charset=utf-8',
-      ...response.headers,
-    });
-    res.end(response.body ?? '');
+    const respond = () => {
+      if (res.destroyed) return;
+      res.writeHead(response.status ?? 200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        ...response.headers,
+      });
+      res.end(response.body ?? '');
+    };
+    if (response.delay) setTimeout(respond, response.delay);
+    else respond();
   });
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

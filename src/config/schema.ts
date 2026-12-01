@@ -1,16 +1,74 @@
+import { KnownDevices } from 'puppeteer';
 import { z } from 'zod';
 import { ConfigError } from '../errors.js';
+import { IMAGE_FORMATS, VIEWPORT_BOUNDS, VIEWPORT_NAMES } from './defaults.js';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
+  ImageFormat,
   TargetSettings,
   UrlConfig,
+  ViewportInput,
   ViewportName,
 } from './types.js';
 
-const viewportName = z.enum(['mobile', 'tablet', 'desktop', '4k'] satisfies ViewportName[]);
 const positiveInt = z.number().int().positive();
 const pathPrefix = z.string().startsWith('/', { message: 'Path prefixes must start with "/"' });
+const selector = z.string().trim().min(1).max(1000);
+const quality = z.number().int().min(1).max(100);
+
+const viewportName = z.enum(VIEWPORT_NAMES as [ViewportName, ...ViewportName[]]);
+const customName = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/,
+    'Viewport names may contain letters, digits, "-" and "_" (max. 32 characters)'
+  );
+const dimension = z.number().int().min(VIEWPORT_BOUNDS.minSize).max(VIEWPORT_BOUNDS.maxSize);
+
+const customViewportSchema = z.strictObject({
+  name: customName,
+  width: dimension,
+  height: dimension,
+  deviceScaleFactor: z
+    .number()
+    .min(VIEWPORT_BOUNDS.minScale)
+    .max(VIEWPORT_BOUNDS.maxScale)
+    .optional(),
+});
+
+const deviceViewportSchema = z.strictObject({
+  name: customName,
+  device: z.string().refine((device) => Object.hasOwn(KnownDevices, device), {
+    message: 'Unknown device. Use a Puppeteer KnownDevices name, e.g. "iPhone 15 Pro".',
+  }),
+});
+
+export function viewportInputName(viewport: ViewportInput): string {
+  return typeof viewport === 'string' ? viewport : viewport.name;
+}
+
+const viewportsSchema = z
+  .array(z.union([viewportName, customViewportSchema, deviceViewportSchema]))
+  .min(1)
+  .max(VIEWPORT_BOUNDS.maxViewports)
+  .superRefine((viewports, ctx) => {
+    const seen = new Set<string>();
+    for (const viewport of viewports) {
+      const name = viewportInputName(viewport).toLowerCase();
+      if (seen.has(name)) {
+        ctx.addIssue({ code: 'custom', message: `Duplicate viewport name "${name}"` });
+      }
+      seen.add(name);
+    }
+  });
+
+const formatsSchema = z
+  .array(z.enum(IMAGE_FORMATS as [ImageFormat, ...ImageFormat[]]))
+  .min(1)
+  .refine((formats) => new Set(formats).size === formats.length, {
+    message: 'Duplicate formats',
+  });
 
 const crawlSettingsSchema = z.strictObject({
   enabled: z.boolean().optional(),
@@ -20,14 +78,37 @@ const crawlSettingsSchema = z.strictObject({
   delay: z.number().int().min(0).optional(),
 });
 
+const limitsSchema = z.strictObject({
+  maxHeight: z.number().int().min(100).max(65_535).optional(),
+  maxPixels: z.number().int().min(100_000).max(250_000_000).optional(),
+  scrollTimeout: z.number().int().min(0).max(300_000).optional(),
+  readyTimeout: z.number().int().min(0).max(300_000).optional(),
+});
+
 const targetShape = {
-  viewports: z.array(viewportName).min(1).optional(),
+  viewports: viewportsSchema.optional(),
+  formats: formatsSchema.optional(),
+  quality: z.strictObject({ webp: quality.optional(), avif: quality.optional() }).optional(),
+  fullPage: z.boolean().optional(),
+  autoScroll: z.boolean().optional(),
+  waitForFonts: z.boolean().optional(),
+  waitForImages: z.boolean().optional(),
+  delay: z.number().int().min(0).max(60_000).optional(),
+  waitForSelector: selector.optional(),
+  hideSelectors: z.array(selector).max(100).optional(),
+  removeSelectors: z.array(selector).max(100).optional(),
+  animations: z.enum(['allow', 'disable']).optional(),
+  colorScheme: z.enum(['light', 'dark']).optional(),
+  limits: limitsSchema.optional(),
   userAgent: z.string().min(1).optional(),
   navigationTimeout: positiveInt.optional(),
   timeout: positiveInt.optional(),
   crawl: z.union([z.boolean(), crawlSettingsSchema]).optional(),
   network: z.strictObject({ allowPrivateNetwork: z.boolean().optional() }).optional(),
 };
+
+/** Keys of {@link TargetSettings}, used to pick target-level options. */
+export const TARGET_SETTING_KEYS = Object.keys(targetShape) as Array<keyof TargetSettings>;
 
 export const targetSettingsSchema = z.strictObject(targetShape) satisfies z.ZodType<TargetSettings>;
 

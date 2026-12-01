@@ -1,9 +1,9 @@
 import { mkdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { withSession } from '../browser/session.js';
-import { VIEWPORTS } from '../config/defaults.js';
 import type { ResolvedTargetSettings } from '../config/types.js';
 import { type CrawledPage, type CrawlFailure, crawlFrom } from '../crawler/crawler.js';
+import { FilenameRegistry } from '../screenshot/filename.js';
 import { type ScreenshotOutcome, takeScreenshot } from '../screenshot/screenshot.js';
 import { prepareRun } from './run.js';
 import type { CaptureOptions, CaptureResult, Target } from './types.js';
@@ -69,16 +69,19 @@ export async function capture(
 
         pageCount = jobs.length;
         const total = jobs.reduce((sum, job) => sum + job.settings.viewports.length, 0);
+        const registry = new FilenameRegistry();
 
         for (const job of jobs) {
-          for (const viewportName of job.settings.viewports) {
+          for (const viewport of job.settings.viewports) {
             options.signal?.throwIfAborted();
             const result = await takeScreenshot(context, {
               url: job.url,
-              viewport: VIEWPORTS[viewportName],
+              viewport,
               settings: job.settings,
               guard: run.guard,
               outputDir,
+              registry,
+              signal: options.signal,
             });
             screenshots.push(result);
             run.emit({ type: 'screenshot', result, index: screenshots.length, total });
@@ -89,12 +92,14 @@ export async function capture(
   }
 
   const succeeded = screenshots.filter((s) => s.ok).length;
-  const failed = screenshots.length - succeeded;
+  const files = screenshots.flatMap((s) => s.files);
+  const filesWritten = files.filter((f) => f.status === 'success').length;
 
   return {
-    ok: run.rejected.length === 0 && crawlErrors.length === 0 && failed === 0,
+    ok: run.rejected.length === 0 && crawlErrors.length === 0 && succeeded === screenshots.length,
     outputDir,
     screenshots,
+    files,
     rejected: run.rejected,
     ...(crawlUsed ? { crawl: { pages: crawledPages, errors: crawlErrors } } : {}),
     stats: {
@@ -102,8 +107,13 @@ export async function capture(
       pages: pageCount,
       screenshots: screenshots.length,
       succeeded,
-      failed,
+      failed: screenshots.length - succeeded,
+      partial: screenshots.filter((s) => s.status === 'partial').length,
       rejected: run.rejected.length,
+      files: files.length,
+      filesWritten,
+      filesFailed: files.length - filesWritten,
+      warnings: screenshots.filter((s) => s.warnings.length > 0).length,
     },
     startedAt: startedAt.toISOString(),
     durationMs: Date.now() - startedAt.getTime(),

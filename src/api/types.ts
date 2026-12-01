@@ -7,6 +7,7 @@ import type {
 } from '../config/types.js';
 import type { CrawledPage, CrawlFailure } from '../crawler/crawler.js';
 import type { OperationError } from '../errors.js';
+import type { FileResult } from '../screenshot/export.js';
 import type { ScreenshotOutcome } from '../screenshot/screenshot.js';
 
 /** A URL, or a URL with its own settings. */
@@ -63,18 +64,31 @@ export interface CaptureStats {
   targets: number;
   /** Distinct pages captured (targets, or discovered pages when crawling). */
   pages: number;
+  /** URL × viewport captures. */
   screenshots: number;
+  /** Captures with every format exported. */
   succeeded: number;
+  /** Captures that failed or exported only some formats (`partial`). */
   failed: number;
+  /** Captures that exported some, but not all, formats. */
+  partial: number;
   rejected: number;
+  /** Files requested (captures × formats). */
+  files: number;
+  filesWritten: number;
+  filesFailed: number;
+  /** Captures with at least one warning. */
+  warnings: number;
 }
 
 export interface CaptureResult {
-  /** `true` when nothing was rejected, no crawl page failed and every screenshot succeeded. */
+  /** `true` when nothing was rejected, no crawl page failed and every file was written. */
   ok: boolean;
   /** Absolute output directory. */
   outputDir: string;
   screenshots: ScreenshotOutcome[];
+  /** Every requested file (URL × viewport × format), in order. */
+  files: FileResult[];
   rejected: TargetRejection[];
   /** Present when crawling was enabled for at least one target. */
   crawl?: { pages: CrawledPage[]; errors: CrawlFailure[] };

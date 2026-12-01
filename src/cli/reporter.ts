@@ -21,8 +21,21 @@ export function createReporter(write: (text: string) => void) {
         case 'screenshot': {
           const { result, index, total } = event;
           const percent = Math.round((index / total) * 100);
-          const status = result.ok ? '' : ` FAILED: ${result.error.message}`;
-          write(`[${index}/${total}] (${percent}%) ${result.url} (${result.viewport})${status}\n`);
+          const written = result.files
+            .filter((file) => file.status === 'success')
+            .map((file) => file.format);
+          const size = result.width !== undefined ? ` ${result.width}×${result.height}` : '';
+          const status = result.ok
+            ? ''
+            : ` ${result.status.toUpperCase()}: ${result.error.message}`;
+          write(
+            `[${index}/${total}] (${percent}%) ${result.url} (${result.viewport})${size}` +
+              (written.length ? ` [${written.join(', ')}]` : '') +
+              `${status}\n`
+          );
+          for (const warning of result.warnings) {
+            write(`    warning ${warning.code}: ${warning.message}\n`);
+          }
           break;
         }
       }
@@ -32,6 +45,9 @@ export function createReporter(write: (text: string) => void) {
       const { stats } = result;
       write(
         `\nScreenshots: ${stats.succeeded}/${stats.screenshots} succeeded` +
+          (stats.partial ? ` (${stats.partial} partial)` : '') +
+          `, files: ${stats.filesWritten}/${stats.files} written` +
+          (stats.warnings ? `, ${stats.warnings} with warnings` : '') +
           (stats.rejected ? `, ${stats.rejected} URL(s) rejected` : '') +
           (result.crawl?.errors.length ? `, ${result.crawl.errors.length} crawl error(s)` : '') +
           ` in ${seconds(result.durationMs)}\nOutput: ${result.outputDir}\n`

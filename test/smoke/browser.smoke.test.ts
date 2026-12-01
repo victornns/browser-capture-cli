@@ -4,13 +4,10 @@ import * as path from 'node:path';
 import type { Browser, BrowserContext } from 'puppeteer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchBrowser } from '../../src/browser/session.js';
-import {
-  DEFAULT_RUN_SETTINGS,
-  DEFAULT_TARGET_SETTINGS,
-  VIEWPORTS,
-} from '../../src/config/defaults.js';
-import type { ResolvedTargetSettings } from '../../src/config/types.js';
+import { DEFAULT_RUN_SETTINGS, VIEWPORTS } from '../../src/config/defaults.js';
+import { resolveTargetSettings } from '../../src/config/resolve.js';
 import { crawlFrom } from '../../src/crawler/crawler.js';
+import { FilenameRegistry } from '../../src/screenshot/filename.js';
 import { takeScreenshot } from '../../src/screenshot/screenshot.js';
 import { createNetworkGuard } from '../../src/security/network.js';
 import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
@@ -28,11 +25,13 @@ describe('Chromium smoke test', () => {
   let context: BrowserContext;
   let outputDir: string;
   const guard = createNetworkGuard();
-  const settings: ResolvedTargetSettings = {
-    ...DEFAULT_TARGET_SETTINGS,
-    crawl: { ...DEFAULT_TARGET_SETTINGS.crawl, maxDepth: 1, delay: 0 },
-    network: { allowPrivateNetwork: true },
-  };
+  const settings = resolveTargetSettings(new URL('http://127.0.0.1/'), {
+    explicit: {
+      crawl: { maxDepth: 1, delay: 0 },
+      network: { allowPrivateNetwork: true },
+      delay: 0,
+    },
+  });
 
   beforeAll(async () => {
     server = await startServer({
@@ -70,6 +69,7 @@ describe('Chromium smoke test', () => {
       settings,
       guard,
       outputDir,
+      registry: new FilenameRegistry(),
     });
 
     expect(result.ok).toBe(true);

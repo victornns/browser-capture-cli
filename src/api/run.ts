@@ -1,5 +1,10 @@
 import { indexUrlConfigs, resolveRunSettings, resolveTargetSettings } from '../config/resolve.js';
-import { parseConfig, parseRunOptions, parseUrlConfig } from '../config/schema.js';
+import {
+  parseConfig,
+  parseRunOptions,
+  parseUrlConfig,
+  TARGET_SETTING_KEYS,
+} from '../config/schema.js';
 import type {
   BrowserCaptureConfig,
   ResolvedRunSettings,
@@ -56,16 +61,9 @@ export async function prepareRun(
   options: CaptureOptions
 ): Promise<PreparedRun> {
   const config = options.config === undefined ? undefined : parseConfig(options.config);
-  const { output, launch, ...explicit } = parseRunOptions({
-    viewports: options.viewports,
-    userAgent: options.userAgent,
-    navigationTimeout: options.navigationTimeout,
-    timeout: options.timeout,
-    crawl: options.crawl,
-    network: options.network,
-    output: options.output,
-    launch: options.launch,
-  });
+  const picked: Record<string, unknown> = { output: options.output, launch: options.launch };
+  for (const key of TARGET_SETTING_KEYS) picked[key] = options[key];
+  const { output, launch, ...explicit } = parseRunOptions(picked);
 
   const entries = toEntries(targets, config);
   if (entries.length === 0) {

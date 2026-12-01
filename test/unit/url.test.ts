@@ -5,7 +5,11 @@ import {
   isSameDomain,
   normalizeUrl,
 } from '../../src/crawler/url.js';
-import { getFilenameFromUrl, screenshotFilename } from '../../src/screenshot/filename.js';
+import {
+  FilenameRegistry,
+  getFilenameFromUrl,
+  screenshotStem,
+} from '../../src/screenshot/filename.js';
 
 describe('normalizeUrl', () => {
   it('removes a trailing slash from non-root paths', () => {
@@ -105,21 +109,40 @@ describe('getFilenameFromUrl', () => {
   });
 });
 
-describe('screenshotFilename', () => {
-  it('appends the viewport to the path-based name', () => {
-    expect(screenshotFilename('https://example.com/', 'desktop')).toBe('index-desktop.png');
-    expect(screenshotFilename('https://example.com/docs/intro', 'mobile')).toBe(
-      'docs-intro-mobile.png'
-    );
+describe('screenshotStem', () => {
+  it('appends the viewport to the path-based name (no extension)', () => {
+    expect(screenshotStem('https://example.com/', 'desktop')).toBe('index-desktop');
+    expect(screenshotStem('https://example.com/docs/intro', 'mobile')).toBe('docs-intro-mobile');
   });
 
   it('keeps the previous naming for paths ending in .png', () => {
-    expect(screenshotFilename('https://example.com/logo.png', 'desktop')).toBe('logo-desktop.png');
+    expect(screenshotStem('https://example.com/logo.png', 'desktop')).toBe('logo-desktop');
   });
 
-  it('only replaces the final extension', () => {
-    expect(screenshotFilename('https://example.com/a.png/b', 'desktop')).toBe(
-      'a.png-b-desktop.png'
-    );
+  it('only strips the final extension', () => {
+    expect(screenshotStem('https://example.com/a.png/b', 'desktop')).toBe('a.png-b-desktop');
+  });
+});
+
+describe('FilenameRegistry', () => {
+  it('returns the stem unchanged the first time', () => {
+    expect(new FilenameRegistry().reserve('index-desktop')).toEqual({
+      stem: 'index-desktop',
+      collided: false,
+    });
+  });
+
+  it('adds numeric suffixes on collisions, case-insensitively', () => {
+    const registry = new FilenameRegistry();
+    registry.reserve('index-desktop');
+    expect(registry.reserve('index-desktop')).toEqual({ stem: 'index-desktop-2', collided: true });
+    expect(registry.reserve('INDEX-desktop')).toEqual({ stem: 'INDEX-desktop-3', collided: true });
+  });
+
+  it('never hands out a stem that was reserved through a suffix', () => {
+    const registry = new FilenameRegistry();
+    registry.reserve('a');
+    registry.reserve('a'); // -> a-2
+    expect(registry.reserve('a-2')).toEqual({ stem: 'a-2-2', collided: true });
   });
 });
