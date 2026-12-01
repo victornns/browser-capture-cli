@@ -1,0 +1,185 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BrowserCaptureError } from '../../src/errors.js';
+import { createNetworkGuard, isPrivateAddress } from '../../src/security/network.js';
+import { resolveOutputFile } from '../../src/security/output.js';
+import { validateTargetUrl } from '../../src/security/url.js';
+
+const BLOCK = { allowPrivateNetwork: false };
+const ALLOW_PRIVATE = { allowPrivateNetwork: true };
+
+describe('validateTargetUrl', () => {
+  it.each(['https://example.com/', 'http://example.com:8080/path?q=1'])('accepts %s', (input) => {
+    const result = validateTargetUrl(input);
+    expect(result.ok).toBe(true);
+  });
+
+  it.each([
+    ['ftp://example.com/', 'Unsupported protocol'],
+    ['file:///etc/passwd', 'Unsupported protocol'],
+    ['javascript:alert(1)', 'Unsupported protocol'],
+    ['data:text/html,hi', 'Unsupported protocol'],
+    ['chrome://settings', 'Unsupported protocol'],
+    ['/relative/path', 'Invalid URL'],
+    ['', 'Invalid URL'],
+    ['https://user:secret@example.com/', 'embedded credentials'],
+  ])('rejects %s', (input, message) => {
+    const result = validateTargetUrl(input);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('INVALID_URL');
+      expect(result.error.message).toContain(message);
+    }
+  });
+
+  it('does not leak credentials in the error message', () => {
+    const result = validateTargetUrl('https://user:secret@example.com/');
+    expect(!result.ok && result.error.message).not.toContain('secret');
+  });
+});
+
+describe('isPrivateAddress', () => {
+  it.each([
+    '127.0.0.1',
+    '127.255.255.254',
+    '10.1.2.3',
+    '172.16.0.1',
+    '172.31.255.255',
+    '192.168.1.1',
+    '169.254.169.254',
+    '100.64.0.1',
+    '0.0.0.0',
+    '224.0.0.1',
+    '255.255.255.255',
+    '::1',
+    '::',
+    'fd00::1',
+    'fe80::1',
+    'ff02::1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+  ])('blocks %s', (address) => {
+    expect(isPrivateAddress(address)).toBe(true);
+  });
+
+  it.each([
+    '93.184.216.34',
+    '8.8.8.8',
+    '172.32.0.1',
+    '192.169.0.1',
+    '2606:4700::1111',
+    '::ffff:8.8.8.8',
+  ])('allows %s', (address) => {
+    expect(isPrivateAddress(address)).toBe(false);
+  });
+
+  it('returns false for non-IP input', () => {
+    expect(isPrivateAddress('example.com')).toBe(false);
+  });
+});
+
+describe('createNetworkGuard', () => {
+  const publicLookup = vi.fn(async () => ['93.184.216.34']);
+
+  beforeEach(() => publicLookup.mockClear());
+
+  it.each([
+    'http://localhost:3000/',
+    'http://app.localhost/',
+    'http://127.0.0.1/',
+    'http://[::1]/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://0x7f.1/',
+    'http://2130706433/',
+  ])('blocks %s by default', async (url) => {
+    const decision = await createNetworkGuard({ lookup: publicLookup }).check(url, BLOCK);
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toMatch(/allowPrivateNetwork/);
+  });
+
+  it('allows private addresses when opted in', async () => {
+    const guard = createNetworkGuard({ lookup: publicLookup });
+    expect((await guard.check('http://127.0.0.1:8080/', ALLOW_PRIVATE)).allowed).toBe(true);
+    expect((await guard.check('http://localhost/', ALLOW_PRIVATE)).allowed).toBe(true);
+  });
+
+  it('allows public hosts and IP literals', async () => {
+    const guard = createNetworkGuard({ lookup: publicLookup });
+    expect((await guard.check('https://example.com/', BLOCK)).allowed).toBe(true);
+    expect((await guard.check('http://93.184.216.34/', BLOCK)).allowed).toBe(true);
+  });
+
+  it('blocks hostnames that resolve to private addresses', async () => {
+    const guard = createNetworkGuard({ lookup: async () => ['93.184.216.34', '10.0.0.5'] });
+    const decision = await guard.check('https://internal.example/', BLOCK);
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain('10.0.0.5');
+  });
+
+  it('fails closed when a hostname cannot be resolved', async () => {
+    const guard = createNetworkGuard({
+      lookup: async () => {
+        throw new Error('ENOTFOUND');
+      },
+    });
+    const decision = await guard.check('https://does-not-exist.example/', BLOCK);
+    expect(decision.allowed).toBe(false);
+    expect(decision.reason).toContain('could not be resolved');
+  });
+
+  it('caches DNS decisions per host', async () => {
+    const guard = createNetworkGuard({ lookup: publicLookup });
+    await guard.check('https://example.com/a', BLOCK);
+    await guard.check('https://example.com/b', BLOCK);
+    expect(publicLookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows inline protocols used by subresources', async () => {
+    const guard = createNetworkGuard({ lookup: publicLookup });
+    expect((await guard.check('data:image/png;base64,AAAA', BLOCK)).allowed).toBe(true);
+    expect((await guard.check('about:blank', BLOCK)).allowed).toBe(true);
+  });
+
+  it('blocks non-web protocols even when private networks are allowed', async () => {
+    const guard = createNetworkGuard({ lookup: publicLookup });
+    expect((await guard.check('file:///etc/passwd', ALLOW_PRIVATE)).allowed).toBe(false);
+    expect((await guard.check('ftp://example.com/', ALLOW_PRIVATE)).allowed).toBe(false);
+  });
+});
+
+describe('resolveOutputFile', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-output-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('resolves a plain file name inside the output directory', async () => {
+    await expect(resolveOutputFile(dir, 'index-desktop.png')).resolves.toBe(
+      path.join(path.resolve(dir), 'index-desktop.png')
+    );
+  });
+
+  it.each(['', '.', '..', '../escape.png', 'nested/file.png', '/etc/passwd'])(
+    'rejects %j',
+    async (name) => {
+      await expect(resolveOutputFile(dir, name)).rejects.toMatchObject({
+        code: 'OUTPUT_PATH_REJECTED',
+      });
+    }
+  );
+
+  it('refuses to write through an existing symbolic link', async () => {
+    const outside = path.join(os.tmpdir(), `bc-outside-${process.pid}.png`);
+    fs.symlinkSync(outside, path.join(dir, 'link.png'));
+    const error = await resolveOutputFile(dir, 'link.png').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BrowserCaptureError);
+    expect((error as BrowserCaptureError).code).toBe('OUTPUT_PATH_REJECTED');
+  });
+});

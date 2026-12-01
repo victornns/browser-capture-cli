@@ -1,0 +1,239 @@
+import { execFile } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { runCli } from '../../src/cli/program.js';
+import { html, startServer, type TestServer } from '../helpers/server.js';
+
+const execFileAsync = promisify(execFile);
+const ROOT = path.resolve(import.meta.dirname, '../..');
+
+async function run(args: string[], signal?: AbortSignal) {
+  let stdout = '';
+  let stderr = '';
+  const code = await runCli(args, {
+    stdout: (text) => {
+      stdout += text;
+    },
+    stderr: (text) => {
+      stderr += text;
+    },
+    signal,
+  });
+  return { code, stdout, stderr };
+}
+
+describe('CLI', () => {
+  let server: TestServer;
+  let dir: string;
+
+  beforeAll(async () => {
+    server = await startServer({
+      '/': html('Home', '<a href="/about">About</a> <a href="/contact">Contact</a>'),
+      '/about': html('About'),
+      '/contact': html('Contact'),
+    });
+  });
+
+  afterAll(async () => {
+    await server?.close();
+  });
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-cli-'));
+  });
+
+  describe('help, version and usage errors', () => {
+    it('prints help with both commands (exit 0)', async () => {
+      const { code, stdout } = await run(['--help']);
+      expect(code).toBe(0);
+      expect(stdout).toContain('Usage: browser-capture');
+      expect(stdout).toMatch(/capture \[options\] \[urls\.\.\.\]/);
+      expect(stdout).toMatch(/crawl \[options\] \[urls\.\.\.\]/);
+    });
+
+    it('prints command help listing its options (exit 0)', async () => {
+      const { code, stdout } = await run(['capture', '--help']);
+      expect(code).toBe(0);
+      for (const flag of [
+        '--input',
+        '--config',
+        '--output',
+        '--viewports',
+        '--crawl',
+        '--max-depth',
+        '--allow-private-network',
+      ]) {
+        expect(stdout).toContain(flag);
+      }
+    });
+
+    it('prints the package version (exit 0)', async () => {
+      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+      const { code, stdout } = await run(['--version']);
+      expect(code).toBe(0);
+      expect(stdout.trim()).toBe(pkg.version);
+    });
+
+    it.each([
+      [[], 'missing command'],
+      [['screenshot'], 'unknown command'],
+      [['capture', '--unknown'], 'unknown option'],
+      [['capture', 'https://example.com/', '--viewports', 'phone'], 'invalid viewport'],
+      [['capture', 'https://example.com/', '--viewports', ''], 'empty viewport list'],
+      [['crawl', 'https://example.com/', '--max-depth', 'abc'], 'invalid depth'],
+    ])('exits 2 on usage errors: %j (%s)', async (args) => {
+      const { code } = await run(args);
+      expect(code).toBe(2);
+    });
+
+    it('exits 2 when no URLs are provided', async () => {
+      const { code, stderr } = await run(['capture']);
+      expect(code).toBe(2);
+      expect(stderr).toContain('No URLs to process');
+    });
+
+    it('exits 2 for unreadable input files and invalid config files', async () => {
+      expect((await run(['capture', '--input', path.join(dir, 'missing.txt')])).code).toBe(2);
+
+      const config = path.join(dir, 'bad.json');
+      fs.writeFileSync(config, JSON.stringify({ viewports: ['phone'] }));
+      const result = await run(['capture', 'https://example.com/', '--config', config]);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain('Invalid configuration');
+    });
+  });
+
+  describe('capture', () => {
+    it('exits 1 when URLs are rejected (invalid protocol, private network by default)', async () => {
+      const invalid = await run(['capture', 'ftp://example.com/', '-o', dir]);
+      expect(invalid.code).toBe(1);
+      expect(invalid.stderr).toContain('Unsupported protocol');
+
+      const blocked = await run(['capture', server.url('/'), '-o', dir]);
+      expect(blocked.code).toBe(1);
+      expect(blocked.stderr).toContain('--allow-private-network');
+      expect(fs.readdirSync(dir)).toEqual([]);
+    });
+
+    it('captures positional URLs with viewports and output (exit 0)', async () => {
+      const { code, stderr } = await run([
+        'capture',
+        server.url('/'),
+        server.url('/about'),
+        '--viewports',
+        'mobile,desktop',
+        '--output',
+        dir,
+        '--allow-private-network',
+      ]);
+      expect(code).toBe(0);
+      expect(stderr).toContain('Screenshots: 4/4 succeeded');
+      expect(fs.readdirSync(dir).sort()).toEqual([
+        'about-desktop.png',
+        'about-mobile.png',
+        'index-desktop.png',
+        'index-mobile.png',
+      ]);
+    });
+
+    it('combines --input with --config (domains, output) and supports --crawl', async () => {
+      const input = path.join(dir, 'urls.txt');
+      fs.writeFileSync(input, `# local\n${server.url('/')}\n`);
+      const output = path.join(dir, 'shots');
+      const config = path.join(dir, 'config.mjs');
+      fs.writeFileSync(
+        config,
+        `export default ${JSON.stringify({
+          output,
+          network: { allowPrivateNetwork: true },
+          domains: { '127.0.0.1': { viewports: ['tablet'] } },
+        })};`
+      );
+
+      const { code } = await run(['capture', '--input', input, '--config', config, '--crawl']);
+      expect(code).toBe(0);
+      expect(fs.readdirSync(output).sort()).toEqual([
+        'about-tablet.png',
+        'contact-tablet.png',
+        'index-tablet.png',
+      ]);
+    });
+
+    it('uses urls from the config file when no URLs are given', async () => {
+      const config = path.join(dir, 'config.json');
+      fs.writeFileSync(
+        config,
+        JSON.stringify({
+          output: dir,
+          network: { allowPrivateNetwork: true },
+          urls: [server.url('/contact')],
+        })
+      );
+      const { code } = await run(['capture', '-c', config]);
+      expect(code).toBe(0);
+      expect(fs.readdirSync(dir).filter((f) => f.endsWith('.png'))).toEqual([
+        'contact-desktop.png',
+      ]);
+    });
+
+    it('exits 130 when interrupted', async () => {
+      const { code, stderr } = await run(
+        ['capture', server.url('/'), '-o', dir, '--allow-private-network'],
+        AbortSignal.abort()
+      );
+      expect(code).toBe(130);
+      expect(stderr).toContain('Interrupted');
+    });
+  });
+
+  describe('crawl', () => {
+    it('prints discovered URLs to stdout and progress to stderr (exit 0)', async () => {
+      const { code, stdout, stderr } = await run([
+        'crawl',
+        server.url('/'),
+        '--max-depth',
+        '1',
+        '--allow-private-network',
+      ]);
+      expect(code).toBe(0);
+      expect(stdout.trim().split('\n').sort()).toEqual(
+        [server.url('/'), server.url('/about'), server.url('/contact')].sort()
+      );
+      expect(stderr).toContain('Crawl: 3 page(s) found');
+    });
+
+    it('writes the URL list to --output', async () => {
+      const file = path.join(dir, 'nested', 'urls.txt');
+      const { code, stdout } = await run([
+        'crawl',
+        server.url('/'),
+        '--max-depth',
+        '0',
+        '-o',
+        file,
+        '--allow-private-network',
+      ]);
+      expect(code).toBe(0);
+      expect(stdout).toBe('');
+      expect(fs.readFileSync(file, 'utf8')).toBe(`${server.url('/')}\n`);
+    });
+  });
+
+  describe('executable entrypoint', () => {
+    it('runs through src/cli/main.ts with process exit codes', async () => {
+      const tsx = path.join(ROOT, 'node_modules', '.bin', 'tsx');
+      const main = path.join(ROOT, 'src', 'cli', 'main.ts');
+
+      const help = await execFileAsync(tsx, [main, '--help'], { cwd: dir });
+      expect(help.stdout).toContain('Usage: browser-capture');
+
+      const failure = await execFileAsync(tsx, [main, 'capture'], { cwd: dir }).catch(
+        (e: { code: number; stderr: string }) => e
+      );
+      expect((failure as { code: number }).code).toBe(2);
+    });
+  });
+});

@@ -22,5 +22,12 @@ export default defineConfig(
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
+  },
+  {
+    // The library never writes to the terminal; the CLI writes through its injected IO.
+    files: ['src/**/*.ts'],
+    rules: {
+      'no-console': 'error',
+    },
   }
 );

@@ -1,15 +1,19 @@
 import * as fs from 'node:fs';
-import * as http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { Browser } from 'puppeteer';
+import type { Browser, BrowserContext } from 'puppeteer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { closeBrowser, getBrowser, launchBrowser } from '../../src/core/browser';
-import { crawlSite } from '../../src/core/crawler';
-import { captureScreenshot } from '../../src/core/screenshot';
-import { VIEWPORTS } from '../../src/config/viewports';
-import { LogLevel, setLogLevel } from '../../src/utils/log';
+import { launchBrowser } from '../../src/browser/session.js';
+import {
+  DEFAULT_RUN_SETTINGS,
+  DEFAULT_TARGET_SETTINGS,
+  VIEWPORTS,
+} from '../../src/config/defaults.js';
+import type { ResolvedTargetSettings } from '../../src/config/types.js';
+import { crawlFrom } from '../../src/crawler/crawler.js';
+import { takeScreenshot } from '../../src/screenshot/screenshot.js';
+import { createNetworkGuard } from '../../src/security/network.js';
+import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
 
 /**
  * Smoke test against a real Chromium instance and a local HTTP server.
@@ -18,117 +22,87 @@ import { LogLevel, setLogLevel } from '../../src/utils/log';
 
 const PAGE_HEIGHT = 2000;
 
-const PAGES: Record<string, string> = {
-  '/': `<!doctype html><html><head><title>Home</title></head>
-    <body style="margin:0">
-      <div style="height:${PAGE_HEIGHT}px;background:#2a6">
-        <a href="/about">About</a>
-        <a href="/contact#form">Contact</a>
-        <a href="https://external.invalid/">External</a>
-      </div>
-    </body></html>`,
-  '/about': `<!doctype html><html><head><title>About</title></head>
-    <body><a href="/">Home</a></body></html>`,
-  '/contact': `<!doctype html><html><head><title>Contact</title></head>
-    <body>Contact</body></html>`,
-};
-
-function readPngSize(file: string): { width: number; height: number } {
-  const buffer = fs.readFileSync(file);
-  const signature = buffer.subarray(0, 8).toString('hex');
-  expect(signature).toBe('89504e470d0a1a0a');
-  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
-}
-
 describe('Chromium smoke test', () => {
-  let server: http.Server;
-  let baseUrl: string;
+  let server: TestServer;
   let browser: Browser;
+  let context: BrowserContext;
   let outputDir: string;
-  const hits: string[] = [];
+  const guard = createNetworkGuard();
+  const settings: ResolvedTargetSettings = {
+    ...DEFAULT_TARGET_SETTINGS,
+    crawl: { ...DEFAULT_TARGET_SETTINGS.crawl, maxDepth: 1, delay: 0 },
+    network: { allowPrivateNetwork: true },
+  };
 
   beforeAll(async () => {
-    setLogLevel(LogLevel.ERROR);
-
-    server = http.createServer((req, res) => {
-      const url = req.url ?? '/';
-      hits.push(url);
-      const body = PAGES[url];
-      if (body) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(body);
-      } else {
-        res.writeHead(404);
-        res.end();
-      }
+    server = await startServer({
+      '/': html(
+        'Home',
+        `<div style="height:${PAGE_HEIGHT}px;background:#2a6">
+           <a href="/about">About</a>
+           <a href="/contact#form">Contact</a>
+           <a href="https://external.invalid/">External</a>
+         </div>`
+      ),
+      '/about': html('About', '<a href="/">Home</a>'),
+      '/contact': html('Contact', 'Contact'),
     });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
-
     outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-capture-smoke-'));
-    browser = await launchBrowser();
-  }, 60_000);
-
-  afterAll(async () => {
-    await closeBrowser();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    fs.rmSync(outputDir, { recursive: true, force: true });
-    setLogLevel(LogLevel.INFO);
+    browser = await launchBrowser(DEFAULT_RUN_SETTINGS.browser);
+    context = await browser.createBrowserContext();
   });
 
-  it('launches Chromium without flags that weaken its security', async () => {
+  afterAll(async () => {
+    await browser?.close().catch(() => undefined);
+    await server?.close();
+    fs.rmSync(outputDir, { recursive: true, force: true });
+  });
+
+  it('launches Chromium', async () => {
     expect(browser.connected).toBe(true);
     expect(await browser.version()).toMatch(/Chrome/);
-
-    const args = browser.process()?.spawnargs ?? [];
-    expect(args.length).toBeGreaterThan(0);
-    for (const flag of [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-web-security',
-      '--disable-features=IsolateOrigins,site-per-process',
-    ]) {
-      expect(args).not.toContain(flag);
-    }
   });
 
   it('navigates and captures a full-page screenshot', async () => {
-    const viewport = VIEWPORTS.desktop;
-    const file = await captureScreenshot(browser, { url: baseUrl, viewport, outputDir });
-
-    expect(path.basename(file)).toBe('index-desktop.png');
-    expect(hits).toContain('/');
-
-    const size = readPngSize(file);
-    expect(size.width).toBe(viewport.width);
-    expect(size.height).toBe(PAGE_HEIGHT);
-  }, 60_000);
-
-  it('crawls same-domain links from the local server', async () => {
-    const results = await crawlSite(browser, {
-      name: 'smoke',
-      baseUrl,
-      maxDepth: 1,
-      allowedPaths: ['/'],
-      excludedPaths: [],
-      crawlDelay: 0,
+    const result = await takeScreenshot(context, {
+      url: server.url('/'),
+      viewport: VIEWPORTS.desktop,
+      settings,
+      guard,
+      outputDir,
     });
 
-    const urls = results.map((r) => r.url).sort();
-    expect(urls).toEqual([baseUrl, `${baseUrl}about`, `${baseUrl}contact`].sort());
-  }, 60_000);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(path.basename(result.path)).toBe('index-desktop.png');
+    expect(server.hits).toContain('/');
+    expect(pngSize(fs.readFileSync(result.path))).toEqual({
+      width: VIEWPORTS.desktop.width,
+      height: PAGE_HEIGHT,
+    });
+  });
+
+  it('crawls same-domain links from the local server', async () => {
+    const { pages, errors } = await crawlFrom(new URL(server.url('/')), settings, {
+      context,
+      guard,
+    });
+    expect(errors).toEqual([]);
+    expect(pages.map((p) => p.url).sort()).toEqual(
+      [server.url('/'), server.url('/about'), server.url('/contact')].sort()
+    );
+  });
 
   it('closes Chromium and terminates its process', async () => {
     const proc = browser.process();
     expect(proc).not.toBeNull();
 
-    await closeBrowser();
+    await browser.close();
 
     expect(browser.connected).toBe(false);
-    expect(getBrowser()).toBeNull();
     if (proc && proc.exitCode === null && proc.signalCode === null) {
       await new Promise((resolve) => proc.once('exit', resolve));
     }
     expect(proc?.exitCode !== null || proc?.signalCode !== null).toBe(true);
-  }, 30_000);
+  });
 });

@@ -1,93 +1,55 @@
-# Browser Capture CLI - Arquitetura
-
-## Visão Geral
-
-CLI de automação de browser para crawling e screenshots usando TypeScript e Puppeteer.
-
-## Estrutura do Projeto
+# Architecture
 
 ```
-browser-capture-cli/
-├── src/
-│   ├── cli/              # Comandos CLI
-│   ├── core/             # Lógica de negócio
-│   ├── config/           # Configurações
-│   ├── types/            # Definições TypeScript
-│   └── utils/            # Funções utilitárias
-├── test/                 # Testes (Vitest)
-│   ├── url.test.ts       # Unitários dos utilitários de URL
-│   └── smoke/            # Smoke test com Chromium real + servidor HTTP local
-├── output/               # Outputs gerados
-│   └── screenshots/
-└── data/                 # Arquivos de dados
-    └── urls.txt
+src/
+├── index.ts            Public API (the only package export)
+├── errors.ts           Error classes and operation error codes
+├── api/                capture(), crawl(), shared run preparation, public result types
+├── config/             types, Zod schemas + defineConfig, defaults, merge/precedence, config file loading
+├── security/           URL validation, network policy (private ranges, DNS), output path confinement
+├── browser/            Browser/context/page lifecycle, page setup and request interception
+├── crawler/            BFS crawler and URL helpers (normalize, same host, path filters)
+├── screenshot/         Screenshot capture and file naming
+├── input/              URL list files
+└── cli/                Commander program, terminal reporter, executable entrypoint
 ```
 
-## Módulos Principais
+## Flow
 
-### CLI (`src/cli/`)
-- Parseia argumentos de linha de comando
-- Orquestra funcionalidades core
-- Arquivos: `crawl.ts`, `capture.ts`
-
-### Core (`src/core/`)
-- Lógica de negócio independente do CLI
-- Gerencia browser, páginas, crawling e screenshots
-- Arquivos: `browser.ts`, `page-setup.ts`, `crawler.ts`, `screenshot.ts`, `url-source.ts`
-
-### Config (`src/config/`)
-- Configurações centralizadas
-- Sites, viewports, valores padrão
-
-### Utils (`src/utils/`)
-- Operações reutilizáveis
-- File system, URLs, logging, cleanup
-
-## Fluxo de Dados
-
-1. **Crawl**: Input → Config → Browser → Extrair Links → Salvar URLs
-2. **Capture**: Input → URLs → Browser → Screenshot por URL/Viewport → Salvar
-
-## Segurança do Chromium
-
-O Chromium é iniciado com sandbox, web security e isolamento de sites ativos (padrões do Chrome).
-Não adicione flags como `--no-sandbox`, `--disable-web-security` ou
-`--disable-features=IsolateOrigins,site-per-process`. O smoke test verifica a ausência delas.
-
-## Princípios de Design
-
-- **Separação clara**: CLI, Core, Utils isolados
-- **Type-safe**: TypeScript estrito
-- **Modular**: Uma responsabilidade por módulo
-- **Explícito**: Sem valores mágicos
-
-## Extensões
-
-### Adicionar comando
-1. Criar arquivo em `src/cli/`
-2. Implementar lógica em `src/core/`
-3. Atualizar `src/index.ts`
-
-### Adicionar site
-Editar `src/config/sites.ts`
-
-### Adicionar viewport
-Editar `src/config/viewports.ts`
-
-## Dependências
-
-- **Runtime**: Node.js 24 LTS
-- **Produção**: puppeteer
-- **Dev**: typescript, eslint (flat config) + typescript-eslint, prettier, tsx, vitest
-
-## Scripts
-
-```bash
-npm run dev           # Build em modo watch
-npm run build         # Build de produção (tsconfig.build.json → dist/)
-npm run typecheck     # tsc --noEmit (src + test)
-npm run lint          # ESLint
-npm run format        # Prettier (write)
-npm run format:check  # Prettier (check)
-npm test              # Vitest
 ```
+capture(targets, options)
+  └─ prepareRun            validate options/config (Zod) → resolve settings per URL
+  │                        → validate URL → network policy pre-check   (no browser yet)
+  └─ withSession           launch (or borrow) browser → isolated BrowserContext
+       ├─ crawlFrom        per target with crawl enabled (BFS, same host, depth/paths/delay)
+       └─ takeScreenshot   per page × viewport: withPage → preparePage (UA, viewport,
+                           timeouts, request interception + policy) → navigate → PNG
+     finally: close pages → context → browser (only if owned)
+```
+
+`crawl()` uses the same preparation and session, without screenshots.
+
+## Rules
+
+- **No global state.** Browser, context, DNS cache and settings are per run.
+- **Library never touches the process.** No `process.exit`, signal handlers or console output outside `src/cli`
+  (enforced by ESLint `no-console`). Progress is reported through `onProgress`; cancellation through `AbortSignal`.
+- **Results over exceptions.** Per-URL failures are returned with an error code; only invalid configuration,
+  missing input and browser launch failures throw.
+- **Single source of defaults** in `config/defaults.ts`; precedence is implemented once in `config/resolve.ts`.
+- **CLI = API consumer.** `src/cli` imports only from `src/index.ts`.
+
+## Network policy
+
+`security/network.ts` checks every request intercepted by Puppeteer (main frame, redirect hops, subresources,
+iframes) and target URLs before launch. Non-web protocols are always blocked (`data:`, `blob:`, `about:` are allowed
+for subresources). Without `allowPrivateNetwork`, hosts are resolved and rejected when any address is private or
+reserved; unresolvable hosts are rejected (fail closed). Results are cached per run.
+
+Known limits: DNS rebinding between the policy lookup and Chromium's own resolution is not prevented, and requests
+that bypass request interception (e.g. WebSocket/WebRTC, service workers) are not covered by the policy.
+
+## Package
+
+ESM-only (`"type": "module"`), `exports["."]` → `dist/index.js` + `dist/index.d.ts`, single bin
+`browser-capture` → `dist/cli/main.js`. On Node.js 24, CommonJS consumers can `require()` the package.

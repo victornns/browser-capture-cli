@@ -1,25 +1,36 @@
 {
   "name": "browser-capture-cli",
   "version": "1.0.0",
-  "description": "Automated website crawling and screenshot capture using TypeScript + Puppeteer",
-  "main": "dist/index.js",
-  "bin": {
-    "browser-capture": "dist/index.js",
-    "crawl": "dist/cli/crawl.js",
-    "capture": "dist/cli/capture.js"
+  "description": "Crawl websites and capture full-page screenshots with Puppeteer. Library-first, zero-config, secure by default.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
   },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "browser-capture": "./dist/cli/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json --watch",
     "clean": "rm -rf dist",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "format": "prettier --write \"{src,test}/**/*.ts\"",
-    "format:check": "prettier --check \"{src,test}/**/*.ts\"",
+    "format": "prettier --write \"{src,test}/**/*.ts\" \"*.{mts,mjs}\"",
+    "format:check": "prettier --check \"{src,test}/**/*.ts\" \"*.{mts,mjs}\"",
     "test": "vitest run",
     "test:watch": "vitest",
-    "crawl": "tsx src/cli/crawl.ts",
-    "capture": "tsx src/cli/capture.ts"
+    "cli": "tsx src/cli/main.ts",
+    "prepack": "npm run build"
   },
   "keywords": [
     "puppeteer",
@@ -31,7 +42,9 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "puppeteer": "^25.19.0"
+    "commander": "^15.1.0",
+    "puppeteer": "^25.19.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

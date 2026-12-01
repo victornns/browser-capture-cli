@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  getDomain,
-  getFilenameFromUrl,
-  getPathSegments,
   isAllowedPath,
   isExcludedPath,
   isSameDomain,
-  isValidUrl,
   normalizeUrl,
-  resolveUrl,
-} from '../src/utils/url';
+} from '../../src/crawler/url.js';
+import { getFilenameFromUrl, screenshotFilename } from '../../src/screenshot/filename.js';
 
 describe('normalizeUrl', () => {
   it('removes a trailing slash from non-root paths', () => {
@@ -109,40 +105,21 @@ describe('getFilenameFromUrl', () => {
   });
 });
 
-describe('isValidUrl', () => {
-  it('accepts absolute URLs', () => {
-    expect(isValidUrl('https://example.com/')).toBe(true);
+describe('screenshotFilename', () => {
+  it('appends the viewport to the path-based name', () => {
+    expect(screenshotFilename('https://example.com/', 'desktop')).toBe('index-desktop.png');
+    expect(screenshotFilename('https://example.com/docs/intro', 'mobile')).toBe(
+      'docs-intro-mobile.png'
+    );
   });
 
-  it('rejects relative or malformed input', () => {
-    expect(isValidUrl('/relative/path')).toBe(false);
-    expect(isValidUrl('')).toBe(false);
-  });
-});
-
-describe('resolveUrl', () => {
-  it('resolves relative URLs against a base', () => {
-    expect(resolveUrl('https://example.com/docs/', 'intro')).toBe('https://example.com/docs/intro');
-    expect(resolveUrl('https://example.com/docs/', '/about')).toBe('https://example.com/about');
-  });
-});
-
-describe('getDomain', () => {
-  it('returns the hostname', () => {
-    expect(getDomain('https://sub.example.com:8080/x')).toBe('sub.example.com');
+  it('keeps the previous naming for paths ending in .png', () => {
+    expect(screenshotFilename('https://example.com/logo.png', 'desktop')).toBe('logo-desktop.png');
   });
 
-  it('returns an empty string for invalid URLs', () => {
-    expect(getDomain('nope')).toBe('');
-  });
-});
-
-describe('getPathSegments', () => {
-  it('splits the path into non-empty segments', () => {
-    expect(getPathSegments('https://example.com/a/b/c/')).toEqual(['a', 'b', 'c']);
-  });
-
-  it('returns an empty array for the root path', () => {
-    expect(getPathSegments('https://example.com/')).toEqual([]);
+  it('only replaces the final extension', () => {
+    expect(screenshotFilename('https://example.com/a.png/b', 'desktop')).toBe(
+      'a.png-b-desktop.png'
+    );
   });
 });
