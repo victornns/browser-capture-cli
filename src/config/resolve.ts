@@ -64,13 +64,21 @@ export function mergeSettings<T>(base: T, ...layers: Array<DeepPartial<T> | unde
   return result;
 }
 
-/** Extracts target-level keys and normalizes the `crawl: boolean` shorthand. */
+/**
+ * Extracts target-level keys and normalizes shorthands: `crawl: boolean` and the
+ * deprecated `crawl.delay` alias of `crawl.crawlDelay` (`crawlDelay` wins in the same layer).
+ */
 function toTargetLayer(settings?: TargetSettings): DeepPartial<MergedTargetSettings> | undefined {
   if (!settings) return undefined;
   const layer: Record<string, unknown> = {};
   for (const key of TARGET_SETTING_KEYS) layer[key] = settings[key];
   const { crawl } = settings;
-  layer.crawl = typeof crawl === 'boolean' ? { enabled: crawl } : crawl;
+  if (typeof crawl === 'boolean') {
+    layer.crawl = { enabled: crawl };
+  } else if (crawl) {
+    const { delay, ...rest } = crawl;
+    layer.crawl = { ...rest, crawlDelay: rest.crawlDelay ?? delay };
+  }
   return layer as DeepPartial<MergedTargetSettings>;
 }
 

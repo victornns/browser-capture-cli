@@ -70,12 +70,30 @@ const formatsSchema = z
     message: 'Duplicate formats',
   });
 
+const pathPatterns = z.array(pathPrefix.max(1000)).max(200);
+
 const crawlSettingsSchema = z.strictObject({
   enabled: z.boolean().optional(),
-  maxDepth: z.number().int().min(0).optional(),
-  allowedPaths: z.array(pathPrefix).optional(),
-  excludedPaths: z.array(pathPrefix).optional(),
-  delay: z.number().int().min(0).optional(),
+  strategy: z.enum(['auto', 'links', 'sitemap']).optional(),
+  maxDepth: z.number().int().min(0).max(100).optional(),
+  maxPages: z.number().int().min(1).max(100_000).optional(),
+  maxDuration: z
+    .number()
+    .int()
+    .min(1000)
+    .max(24 * 60 * 60 * 1000)
+    .optional(),
+  crawlDelay: z.number().int().min(0).max(60_000).optional(),
+  delay: z.number().int().min(0).max(60_000).optional(),
+  respectRobotsTxt: z.boolean().optional(),
+  scope: z.enum(['origin', 'hostname', 'subdomains']).optional(),
+  allowedPaths: pathPatterns.optional(),
+  excludedPaths: pathPatterns.optional(),
+  maxQueryVariants: z.number().int().min(0).max(10_000).optional(),
+  sitemaps: z
+    .array(z.url({ protocol: /^https?$/ }))
+    .max(100)
+    .optional(),
 });
 
 const limitsSchema = z.strictObject({

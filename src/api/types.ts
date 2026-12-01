@@ -5,7 +5,14 @@ import type {
   TargetSettings,
   UrlConfig,
 } from '../config/types.js';
-import type { CrawledPage, CrawlFailure } from '../crawler/crawler.js';
+import type {
+  CrawledPage,
+  CrawlFailure,
+  CrawlSkip,
+  CrawlWarning,
+  SeedCrawlSummary,
+  SkipReason,
+} from '../crawler/crawler.js';
 import type { OperationError } from '../errors.js';
 import type { FileResult } from '../screenshot/export.js';
 import type { ScreenshotOutcome } from '../screenshot/screenshot.js';
@@ -17,6 +24,8 @@ export type ProgressEvent =
   | { type: 'target:rejected'; rejection: TargetRejection }
   | { type: 'crawl:page'; page: CrawledPage }
   | { type: 'crawl:error'; failure: CrawlFailure }
+  | { type: 'crawl:warning'; warning: CrawlWarning }
+  | { type: 'crawl:done'; summary: SeedCrawlSummary }
   | { type: 'screenshot'; result: ScreenshotOutcome; index: number; total: number };
 
 /**
@@ -48,12 +57,37 @@ export interface TargetRejection {
   error: OperationError;
 }
 
-export interface CrawlResult {
-  /** `true` when no input was rejected and no page failed. */
-  ok: boolean;
-  /** Discovered pages, deduplicated across targets, in discovery order. */
+export interface CrawlTotals {
+  /** Targets crawled. */
+  seeds: number;
+  pages: number;
+  errors: number;
+  navigations: number;
+  discovered: number;
+  queued: number;
+  sitemapUrls: number;
+  skipped: Partial<Record<SkipReason, number>>;
+  /** Valid pages also found from an earlier target (listed once in `pages`). */
+  duplicatesAcrossSeeds: number;
+}
+
+/** Crawl outcome shared by `crawl()` and `capture()` with crawling. */
+export interface CrawlReport {
+  /** Valid pages (2xx HTML, unique final URLs across targets), in discovery order. */
   pages: CrawledPage[];
+  /** Navigation failures and non-2xx responses. */
   errors: CrawlFailure[];
+  /** URLs deliberately not crawled (robots, non-HTML, redirects out of scope, limits…). */
+  skipped: CrawlSkip[];
+  warnings: CrawlWarning[];
+  /** One summary per target: stop reason, robots.txt status, sitemaps, statistics. */
+  seeds: SeedCrawlSummary[];
+  stats: CrawlTotals;
+}
+
+export interface CrawlResult extends CrawlReport {
+  /** `true` when no input was rejected and no page failed (warnings and skips are fine). */
+  ok: boolean;
   rejected: TargetRejection[];
   startedAt: string;
   durationMs: number;
@@ -91,7 +125,7 @@ export interface CaptureResult {
   files: FileResult[];
   rejected: TargetRejection[];
   /** Present when crawling was enabled for at least one target. */
-  crawl?: { pages: CrawledPage[]; errors: CrawlFailure[] };
+  crawl?: CrawlReport;
   stats: CaptureStats;
   startedAt: string;
   durationMs: number;

@@ -6,9 +6,9 @@ src/
 ├── errors.ts           Error classes and operation error codes
 ├── api/                capture(), crawl(), shared run preparation, public result types
 ├── config/             types, Zod schemas + defineConfig, defaults, merge/precedence, viewports, config loading
-├── security/           URL validation, network policy (private ranges, DNS), output path confinement
+├── security/           URL validation, network policy (private ranges, DNS), pinned-DNS HTTP fetch, output confinement
 ├── browser/            Browser/context/page lifecycle, page setup (UA, viewport, emulation), interception
-├── crawler/            BFS crawler and URL helpers (normalize, same host, path filters)
+├── crawler/            BFS crawler, frontier, robots.txt, sitemaps, URL normalization/scope/filters
 ├── screenshot/         readiness → single PNG capture → format export (sharp), file naming
 ├── input/              URL list files
 └── cli/                Commander program, terminal reporter, executable entrypoint
@@ -21,7 +21,8 @@ capture(targets, options)
   └─ prepareRun            validate options/config (Zod) → resolve settings per URL
   │                        → validate URL → network policy pre-check   (no browser yet)
   └─ withSession           launch (or borrow) browser → isolated BrowserContext
-       ├─ crawlFrom        per target with crawl enabled (BFS, same host, depth/paths/delay)
+       ├─ crawlTargets     per target with crawl enabled → crawlFrom (see below); pages deduplicated
+       │                   across targets by final URL
        └─ takeScreenshot   per page × viewport (see below)
      finally: close pages → context → browser (only if owned)
 ```
@@ -54,6 +55,30 @@ takeScreenshot(url, viewport)
 - **Abort**: checked between steps; waits use `signal`; the session closes the context on abort. An aborted capture
   rethrows instead of being recorded as a failure.
 - The crawler keeps its own page setup: `networkidle2` navigation and font/media blocking (link discovery only).
+
+## Crawler (`crawler/`)
+
+```
+crawlFrom(target, settings)                       deadline = start + maxDuration
+  visit target (depth 0)        → final URL = base for scope / robots.txt / sitemaps
+  robots.txt  (security/http)   2xx: rules + Crawl-delay + Sitemap lines · 4xx: none · 5xx/error: disallow all
+  queue target links (links/auto)
+  discoverSitemaps (sitemap/auto)  robots Sitemap lines + `sitemaps` (or guessed /sitemap.xml);
+                                   indexes, gzip, text; bounded files/depth/entries/bytes/time
+  loop: dequeue (FIFO) → delay → visit → record → queue links (depth < maxDepth, not for `sitemap`)
+  stop: queue empty (completed) | maxPages valid pages (max-pages) | deadline (max-duration) | abort (throws)
+```
+
+- **consider(url)**: http(s) only → `normalizeUrl` → seen? (each URL considered once) → depth → scope → path
+  filters → trap heuristics → non-HTML extension → robots.txt → `Frontier.enqueue` (per-path query-variant limit,
+  total capacity `maxPages × 5`). Rejections are counted per reason; meaningful ones are listed in `skipped`.
+- **visit(url)**: Chromium navigation under the network policy; downloads (`ERR_ABORTED`) → skipped `non-html`;
+  non-2xx → error `HTTP_ERROR`; non-HTML content type → skipped; links read with `$$eval` (max. 1000).
+- **record**: for discovered URLs, the final URL must be in scope, not already a page, and allowed by robots.txt.
+- **Frontier**: array + head index (O(1) dequeue), `Set`-based dedup, bounded.
+- robots.txt and sitemaps are fetched with `security/http.ts` (Node http/https), not Chromium: guard check on every
+  hop, pinned DNS lookup at connection time (no rebinding), size limits before/after gunzip, timeouts, abort.
+- Sitemaps are parsed with bounded regexes (no XML parser: no DTD/entity expansion, no XXE).
 - Functions passed to `page.evaluate` must not declare named inner functions (bundlers with `keepNames` inject a
   `__name` helper that does not exist in the page).
 
@@ -74,8 +99,9 @@ iframes) and target URLs before launch. Non-web protocols are always blocked (`d
 for subresources). Without `allowPrivateNetwork`, hosts are resolved and rejected when any address is private or
 reserved; unresolvable hosts are rejected (fail closed). Results are cached per run.
 
-Known limits: DNS rebinding between the policy lookup and Chromium's own resolution is not prevented, and requests
-that bypass request interception (e.g. WebSocket/WebRTC, service workers) are not covered by the policy.
+Known limits: DNS rebinding between the policy lookup and Chromium's own resolution is not prevented (robots.txt and
+sitemap requests are protected by the pinned lookup), and requests that bypass request interception (e.g.
+WebSocket/WebRTC, service workers) are not covered by the policy.
 
 ## Package
 

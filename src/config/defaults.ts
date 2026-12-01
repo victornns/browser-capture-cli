@@ -68,10 +68,17 @@ export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreez
   timeout: 30_000,
   crawl: {
     enabled: false,
-    maxDepth: 2,
+    strategy: 'auto',
+    maxDepth: 3,
+    maxPages: 50,
+    maxDuration: 120_000,
+    crawlDelay: 500,
+    respectRobotsTxt: true,
+    scope: 'origin',
     allowedPaths: [],
     excludedPaths: [],
-    delay: 1000,
+    maxQueryVariants: 10,
+    sitemaps: [],
   },
   network: {
     allowPrivateNetwork: false,
@@ -99,6 +106,42 @@ export const CRAWLER_BLOCKED_RESOURCE_TYPES: ReadonlySet<string> = new Set([
   'media',
   'websocket',
 ]);
+
+/**
+ * Internal crawler bounds (per target). They keep queues, sitemap processing and
+ * robots.txt handling bounded regardless of configuration.
+ */
+export const CRAWL_LIMITS = Object.freeze({
+  /** Distinct URLs ever queued per target = maxPages × this factor (min. `minQueue`). */
+  queueFactor: 5,
+  minQueue: 100,
+  /** URLs longer than this are skipped (crawl-trap guard). */
+  maxUrlLength: 2048,
+  /** Paths with more segments are skipped. */
+  maxPathSegments: 25,
+  /** A path segment repeated this many times marks a trap (e.g. /a/b/a/b/a/b). */
+  maxRepeatedSegment: 3,
+  /** Sitemap files fetched per target (indexes included). */
+  maxSitemapFiles: 20,
+  /** Nested sitemap index depth. */
+  maxSitemapIndexDepth: 2,
+  /** URLs read from sitemaps per target (before filtering). */
+  maxSitemapUrls: 50_000,
+  /** Maximum sitemap size, compressed and decompressed. */
+  maxSitemapBytes: 10 * 1024 * 1024,
+  /** Maximum robots.txt size (RFC 9309 requires at least 500 KiB). */
+  maxRobotsBytes: 512 * 1024,
+  /** Timeout for each robots.txt / sitemap request. */
+  fetchTimeout: 30_000,
+  maxRedirects: 5,
+  /** Upper bound for a robots.txt Crawl-delay. */
+  maxRobotsCrawlDelay: 10_000,
+  /** Detailed `skipped` entries kept per target (counts are always complete). */
+  maxSkippedEntries: 500,
+});
+
+/** Product token used to match robots.txt groups. */
+export const ROBOTS_USER_AGENT_TOKEN = 'browser-capture';
 
 /** Readiness tuning. */
 export const READINESS = Object.freeze({

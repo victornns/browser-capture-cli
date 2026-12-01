@@ -2,11 +2,11 @@ import { mkdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { withSession } from '../browser/session.js';
 import type { ResolvedTargetSettings } from '../config/types.js';
-import { type CrawledPage, type CrawlFailure, crawlFrom } from '../crawler/crawler.js';
 import { FilenameRegistry } from '../screenshot/filename.js';
 import { type ScreenshotOutcome, takeScreenshot } from '../screenshot/screenshot.js';
+import { crawlTargets } from './crawl-report.js';
 import { prepareRun } from './run.js';
-import type { CaptureOptions, CaptureResult, Target } from './types.js';
+import type { CaptureOptions, CaptureResult, CrawlReport, Target } from './types.js';
 
 interface PageJob {
   url: string;
@@ -31,9 +31,8 @@ export async function capture(
   const outputDir = path.resolve(run.runSettings.output);
 
   const screenshots: ScreenshotOutcome[] = [];
-  const crawledPages: CrawledPage[] = [];
-  const crawlErrors: CrawlFailure[] = [];
-  const crawlUsed = run.targets.some((t) => t.settings.crawl.enabled);
+  const crawlEnabled = run.targets.filter((t) => t.settings.crawl.enabled);
+  let crawlReport: CrawlReport | undefined;
   let pageCount = 0;
 
   if (run.targets.length > 0) {
@@ -42,6 +41,11 @@ export async function capture(
     await withSession(
       { browser: options.browser, settings: run.runSettings.browser, signal: options.signal },
       async (context) => {
+        if (crawlEnabled.length > 0) {
+          crawlReport = await crawlTargets(crawlEnabled, run, context, options.signal);
+        }
+
+        // Jobs keep the input order; crawled pages are valid (2xx HTML) and unique by final URL.
         const jobs: PageJob[] = [];
         const queued = new Set<string>();
         const enqueue = (url: string, settings: ResolvedTargetSettings) => {
@@ -49,22 +53,14 @@ export async function capture(
           queued.add(url);
           jobs.push({ url, settings });
         };
-
         for (const target of run.targets) {
           if (!target.settings.crawl.enabled) {
             enqueue(target.href, target.settings);
             continue;
           }
-          const result = await crawlFrom(target.url, target.settings, {
-            context,
-            guard: run.guard,
-            signal: options.signal,
-            onPage: (page) => run.emit({ type: 'crawl:page', page }),
-            onError: (failure) => run.emit({ type: 'crawl:error', failure }),
-          });
-          crawledPages.push(...result.pages);
-          crawlErrors.push(...result.errors);
-          for (const page of result.pages) enqueue(page.url, target.settings);
+          for (const page of crawlReport?.pages ?? []) {
+            if (page.seed === target.href) enqueue(page.url, target.settings);
+          }
         }
 
         pageCount = jobs.length;
@@ -96,12 +92,15 @@ export async function capture(
   const filesWritten = files.filter((f) => f.status === 'success').length;
 
   return {
-    ok: run.rejected.length === 0 && crawlErrors.length === 0 && succeeded === screenshots.length,
+    ok:
+      run.rejected.length === 0 &&
+      (crawlReport?.errors.length ?? 0) === 0 &&
+      succeeded === screenshots.length,
     outputDir,
     screenshots,
     files,
     rejected: run.rejected,
-    ...(crawlUsed ? { crawl: { pages: crawledPages, errors: crawlErrors } } : {}),
+    ...(crawlReport ? { crawl: crawlReport } : {}),
     stats: {
       targets: run.targets.length,
       pages: pageCount,

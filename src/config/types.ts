@@ -70,17 +70,54 @@ export interface CaptureLimits {
 export type AnimationMode = 'allow' | 'disable';
 export type ColorScheme = 'light' | 'dark';
 
+/**
+ * - `links`: breadth-first link discovery from the target.
+ * - `sitemap`: the target plus the URLs listed in its sitemaps (no link following).
+ * - `auto`: sitemap URLs and link discovery combined; links only when there is no sitemap.
+ */
+export type CrawlStrategy = 'auto' | 'links' | 'sitemap';
+
+/**
+ * - `origin`: same scheme, host and port as the target (after its redirects).
+ * - `hostname`: same hostname, any scheme or port.
+ * - `subdomains`: the target's hostname and its subdomains.
+ */
+export type CrawlScope = 'origin' | 'hostname' | 'subdomains';
+
 export interface CrawlSettings {
   /** Crawl from each target URL and capture the discovered pages. Default: `false`. */
   enabled?: boolean;
-  /** Maximum link depth from the target URL (the target itself is depth 0). Default: `2`. */
+  /** Default: `'auto'`. */
+  strategy?: CrawlStrategy;
+  /**
+   * Maximum depth. The target is depth 0, sitemap URLs are depth 1, and each followed link adds 1.
+   * `0` crawls only the target. Default: `3`.
+   */
   maxDepth?: number;
-  /** Only follow links whose path starts with one of these prefixes. Default: `[]` (all). */
-  allowedPaths?: string[];
-  /** Never follow links whose path starts with one of these prefixes. Default: `[]`. */
-  excludedPaths?: string[];
-  /** Delay in milliseconds between crawled pages. Default: `1000`. */
+  /** Maximum number of valid pages per target (the target included). Default: `50`. */
+  maxPages?: number;
+  /** Maximum crawl time per target, in milliseconds. Default: `120000`. */
+  maxDuration?: number;
+  /** Delay between page navigations, in milliseconds. Default: `500`. */
+  crawlDelay?: number;
+  /** @deprecated Use `crawlDelay`. */
   delay?: number;
+  /** Honour robots.txt rules for discovered URLs (and its Crawl-delay). Default: `true`. */
+  respectRobotsTxt?: boolean;
+  /** Which discovered URLs are in scope. Default: `'origin'`. */
+  scope?: CrawlScope;
+  /**
+   * Only follow URLs whose path matches one of these. A plain path matches on segment
+   * boundaries (`/blog` matches `/blog` and `/blog/x`, not `/blogger`); `*` matches within a
+   * segment and `**` across segments (`/docs/**`). Default: `[]` (all).
+   */
+  allowedPaths?: string[];
+  /** Never follow URLs whose path matches one of these (same syntax). Default: `[]`. */
+  excludedPaths?: string[];
+  /** Maximum distinct query strings followed per path. Default: `10`. */
+  maxQueryVariants?: number;
+  /** Additional sitemap URLs (besides robots.txt and `/sitemap.xml`). Default: `[]`. */
+  sitemaps?: string[];
 }
 
 export interface NetworkSettings {
@@ -161,10 +198,17 @@ export interface BrowserCaptureConfig extends TargetSettings {
 
 export interface ResolvedCrawlSettings {
   enabled: boolean;
+  strategy: CrawlStrategy;
   maxDepth: number;
+  maxPages: number;
+  maxDuration: number;
+  crawlDelay: number;
+  respectRobotsTxt: boolean;
+  scope: CrawlScope;
   allowedPaths: string[];
   excludedPaths: string[];
-  delay: number;
+  maxQueryVariants: number;
+  sitemaps: string[];
 }
 
 /** Settings after merging all layers, before viewports are resolved. */

@@ -31,11 +31,12 @@ browser-capture capture https://example.com --no-full-page
 # Read URLs from a file (one per line, "#" for comments)
 browser-capture capture --input urls.txt
 
-# Crawl from each URL and capture every discovered page
-browser-capture capture https://example.com --crawl --max-depth 1
+# Crawl from each URL (sitemap + links) and capture every valid page found
+browser-capture capture https://example.com --crawl --max-pages 20
 
-# Discover pages only: prints URLs to stdout, or writes them with -o
-browser-capture crawl https://example.com --max-depth 2 > urls.txt
+# Discover pages only: prints final URLs to stdout, or writes them with -o
+browser-capture crawl https://example.com --strategy sitemap > urls.txt
+browser-capture crawl https://example.com --strategy links --max-depth 2 --include /docs --exclude '/docs/archive/**'
 
 # Use a config file (all options below, including fidelity settings and device emulation)
 browser-capture capture --config browser-capture.config.ts
@@ -47,9 +48,49 @@ browser-capture capture http://localhost:3000 --allow-private-network
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Every file was written |
-| `1` | Finished with failures (rejected URLs, failed or partial captures) or runtime error |
+| `1` | Finished with failures (rejected URLs, crawl errors such as 4xx/5xx pages, failed or partial captures) or runtime error |
 | `2` | Usage error: invalid arguments, invalid config, no URLs, unreadable input |
 | `130` | Interrupted (Ctrl+C); the browser is closed before exiting |
+
+## Crawling
+
+Crawling is disabled in `capture()` unless `crawl: true` / `--crawl`; `crawl()` always crawls.
+
+| Option | Default | CLI | |
+| --- | --- | --- | --- |
+| `strategy` | `'auto'` | `--strategy` | `links` (BFS over links), `sitemap` (target + sitemap URLs), `auto` (both; links only when there is no sitemap) |
+| `maxDepth` | `3` | `--max-depth` | Target = 0, sitemap URLs = 1, +1 per followed link; `0` = target only |
+| `maxPages` | `50` | `--max-pages` | Valid pages per target (target included) |
+| `maxDuration` | `120000` | `--max-duration` | Milliseconds per target, including robots.txt and sitemaps |
+| `crawlDelay` | `500` | `--crawl-delay` | Milliseconds between navigations; a larger robots.txt `Crawl-delay` wins (capped at 10 s). `delay` is a deprecated alias |
+| `respectRobotsTxt` | `true` | `--ignore-robots-txt` | Applies to discovered URLs, never to the target you asked for |
+| `scope` | `'origin'` | `--scope` | `origin` (scheme + host + port), `hostname`, `subdomains` |
+| `allowedPaths` / `excludedPaths` | `[]` | `--include` / `--exclude` | `/blog` matches `/blog` and `/blog/…` but not `/blogger`; `*` within a segment, `**` across segments |
+| `maxQueryVariants` | `10` | — | Distinct query strings followed per path |
+| `sitemaps` | `[]` | — | Extra sitemap URLs (besides robots.txt `Sitemap:` lines and `/sitemap.xml`) |
+
+How it works, per target:
+
+1. The target is loaded first; its **final URL after redirects** is the base for scope, robots.txt and sitemaps.
+2. robots.txt is fetched (RFC 9309: a 4xx means no rules; a 5xx or network failure disallows all discovered URLs).
+3. Links of the target and/or sitemap URLs are queued: sitemap XML, sitemap indexes, gzip and plain-text sitemaps.
+4. The queue is processed breadth-first until it is empty (`completed`), `maxPages` is reached (`max-pages`) or
+   `maxDuration` elapses (`max-duration`).
+
+Only **2xx HTML** responses are pages. 4xx/5xx responses are errors (`HTTP_ERROR`); non-HTML documents, downloads,
+redirects that leave the scope or land on an already-found page are skipped. URLs are normalized deterministically
+(fragment and known tracking parameters such as `utm_*`, `gclid`, `fbclid` removed; other parameters, their order
+and trailing slashes kept) and each one is considered once.
+
+**Bounds** (per target): at most `maxPages × 5` URLs (min. 100) are ever queued; URLs over 2048 characters, paths with
+more than 25 segments or a segment repeated 3 times are treated as traps; at most 1000 links per page; sitemaps:
+20 files, index depth 2, 50 000 entries, 10 MB each (compressed and decompressed); robots.txt: 512 KB; 30 s per
+robots.txt/sitemap request and 5 redirects.
+
+Results (`crawl()`, and `capture().crawl`): `pages` (`url` = final URL, `requestedUrl`, `status`, `contentType`,
+`depth`, `source`: `seed` | `sitemap` | `link`, `foundOn`), `errors`, `skipped` (with `reason`), `warnings`, and
+`seeds[]` with `stopReason`, `robots` status, sitemaps read and statistics (including counts per skip reason).
+Pages are unique across targets; `capture()` screenshots only these pages.
 
 ## Viewports
 
@@ -141,7 +182,7 @@ interface CaptureResult {
     files; warnings; blockedRequests; durationMs;
   }>;
   rejected: Array<{ input; error }>;  // invalid or blocked before navigation
-  crawl?: { pages; errors };          // when crawling was enabled
+  crawl?: CrawlReport;                // when crawling was enabled (see Crawling)
   stats: { targets; pages; screenshots; succeeded; failed; partial; rejected;
            files; filesWritten; filesFailed; warnings };
   startedAt: string;
@@ -177,7 +218,7 @@ export default defineConfig({
   formats: ['png', 'webp'],
   quality: { webp: 85 },
   hideSelectors: ['.cookie-banner'],
-  crawl: { enabled: false, maxDepth: 2, allowedPaths: [], excludedPaths: ['/admin'], delay: 1000 },
+  crawl: { enabled: false, strategy: 'auto', maxPages: 50, excludedPaths: ['/admin/**'], crawlDelay: 500 },
   network: { allowPrivateNetwork: false },
   browser: { headless: true },
   domains: {
@@ -198,8 +239,9 @@ Pages discovered by crawling use the settings of the URL they were discovered fr
 ## Security model
 
 - Targets must be absolute `http`/`https` URLs without embedded credentials.
-- Navigation, every redirect hop and every subresource request (fonts and media included) are checked against the
-  network policy. Loopback, private (RFC 1918), link-local (incl. `169.254.169.254`), CGNAT, multicast and reserved
+- Navigation, every redirect hop and every subresource request (fonts and media included), as well as robots.txt and
+  sitemap requests and their redirects, are checked against the network policy. robots.txt/sitemap requests also pin
+  DNS at connection time, so a hostname cannot be re-resolved to a private address after the check. Loopback, private (RFC 1918), link-local (incl. `169.254.169.254`), CGNAT, multicast and reserved
   ranges are blocked, as are hostnames resolving to them and hosts that cannot be resolved. Opt in with
   `network.allowPrivateNetwork` / `--allow-private-network`.
 - Chromium runs with its default sandbox, web security and site isolation. `browser.args` replaces the defaults; any

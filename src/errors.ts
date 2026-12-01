@@ -5,6 +5,7 @@ export type OperationErrorCode =
   | 'INVALID_URL'
   | 'BLOCKED_URL'
   | 'NAVIGATION_FAILED'
+  | 'HTTP_ERROR'
   | 'SELECTOR_TIMEOUT'
   | 'CAPTURE_FAILED'
   | 'EXPORT_FAILED'
@@ -85,6 +86,7 @@ const OPERATION_CODES: ReadonlySet<string> = new Set<OperationErrorCode>([
   'INVALID_URL',
   'BLOCKED_URL',
   'NAVIGATION_FAILED',
+  'HTTP_ERROR',
   'SELECTOR_TIMEOUT',
   'CAPTURE_FAILED',
   'EXPORT_FAILED',

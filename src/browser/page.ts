@@ -1,4 +1,4 @@
-import type { Browser, HTTPRequest, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
+import type { Browser, HTTPRequest, HTTPResponse, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
 import type { ColorScheme, ResolvedTargetSettings, Viewport } from '../config/types.js';
 import { BrowserCaptureError, errorMessage } from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
@@ -115,9 +115,10 @@ export async function navigate(
   url: string,
   diagnostics: PageDiagnostics,
   waitUntil: PuppeteerLifeCycleEvent = 'networkidle2'
-): Promise<void> {
+): Promise<HTTPResponse | null> {
+  let response: HTTPResponse | null;
   try {
-    await page.goto(url, { waitUntil });
+    response = await page.goto(url, { waitUntil });
   } catch (error) {
     if (diagnostics.navigationBlockReason) {
       throw new BrowserCaptureError(
@@ -141,4 +142,5 @@ export async function navigate(
       'BLOCKED_URL'
     );
   }
+  return response;
 }

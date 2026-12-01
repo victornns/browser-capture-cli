@@ -7,7 +7,9 @@ import {
   type BrowserCaptureConfig,
   capture,
   ConfigError,
+  type CrawlScope,
   type CrawlSettings,
+  type CrawlStrategy,
   crawl,
   InputError,
   IMAGE_FORMATS,
@@ -38,7 +40,15 @@ export interface CliIO {
 interface CommonOptions {
   input?: string;
   config?: string;
+  strategy?: CrawlStrategy;
   maxDepth?: number;
+  maxPages?: number;
+  maxDuration?: number;
+  crawlDelay?: number;
+  scope?: CrawlScope;
+  include?: string[];
+  exclude?: string[];
+  ignoreRobotsTxt?: true;
   allowPrivateNetwork?: true;
 }
 
@@ -112,9 +122,35 @@ function parseQuality(value: string): number {
   return quality;
 }
 
-function parseDepth(value: string): number {
+function parseNonNegativeInt(value: string): number {
   if (!/^\d+$/.test(value)) throw new InvalidArgumentError('Expected a non-negative integer.');
   return Number(value);
+}
+
+function parseChoice<T extends string>(choices: readonly T[]) {
+  return (value: string): T => {
+    if (!(choices as readonly string[]).includes(value)) {
+      throw new InvalidArgumentError(`Expected one of: ${choices.join(', ')}.`);
+    }
+    return value as T;
+  };
+}
+
+/** Crawl settings from flags; only flags that were given are set (so config values still apply). */
+function crawlSettingsFromFlags(options: CommonOptions, enabled?: true): CrawlSettings | undefined {
+  const settings: CrawlSettings = {
+    enabled,
+    strategy: options.strategy,
+    maxDepth: options.maxDepth,
+    maxPages: options.maxPages,
+    maxDuration: options.maxDuration,
+    crawlDelay: options.crawlDelay,
+    scope: options.scope,
+    allowedPaths: options.include,
+    excludedPaths: options.exclude,
+    respectRobotsTxt: options.ignoreRobotsTxt ? false : undefined,
+  };
+  return Object.values(settings).some((value) => value !== undefined) ? settings : undefined;
 }
 
 function readVersion(): string {
@@ -138,10 +174,7 @@ async function collectInputs(urls: string[], options: CommonOptions) {
 
 async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO): Promise<number> {
   const { config, targets, network } = await collectInputs(urls, options);
-  const crawlSettings: CrawlSettings | undefined =
-    options.crawl || options.maxDepth !== undefined
-      ? { enabled: options.crawl, maxDepth: options.maxDepth }
-      : undefined;
+  const crawlSettings = crawlSettingsFromFlags(options, options.crawl);
 
   const reporter = createReporter(io.stderr);
   const quality =
@@ -170,7 +203,7 @@ async function runCrawl(urls: string[], options: CrawlCliOptions, io: CliIO): Pr
   const reporter = createReporter(io.stderr);
   const result = await crawl(targets, {
     config,
-    crawl: options.maxDepth !== undefined ? { maxDepth: options.maxDepth } : undefined,
+    crawl: crawlSettingsFromFlags(options),
     network,
     signal: io.signal,
     onProgress: reporter.onProgress,
@@ -206,7 +239,43 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
     command
       .option('-i, --input <file>', 'read URLs from a file (one per line, "#" starts a comment)')
       .option('-c, --config <file>', 'configuration file (.json, .js, .mjs, .cjs, .ts, .mts)')
-      .option('--max-depth <n>', 'maximum crawl depth', parseDepth)
+      .option(
+        '--strategy <name>',
+        'crawl discovery: auto, links or sitemap (default: auto)',
+        parseChoice(['auto', 'links', 'sitemap'] as const)
+      )
+      .option('--max-depth <n>', 'maximum crawl depth (default: 3)', parseNonNegativeInt)
+      .option(
+        '--max-pages <n>',
+        'maximum valid pages per target (default: 50)',
+        parseNonNegativeInt
+      )
+      .option(
+        '--max-duration <ms>',
+        'maximum crawl time per target (default: 120000)',
+        parseNonNegativeInt
+      )
+      .option(
+        '--crawl-delay <ms>',
+        'delay between page navigations (default: 500)',
+        parseNonNegativeInt
+      )
+      .option(
+        '--scope <scope>',
+        'crawl scope: origin, hostname or subdomains (default: origin)',
+        parseChoice(['origin', 'hostname', 'subdomains'] as const)
+      )
+      .option(
+        '--include <paths>',
+        'only follow these paths (comma-separated; "*", "**" globs)',
+        splitList
+      )
+      .option(
+        '--exclude <paths>',
+        'never follow these paths (comma-separated; "*", "**" globs)',
+        splitList
+      )
+      .option('--ignore-robots-txt', 'do not honour robots.txt (it is respected by default)')
       .option(
         '--allow-private-network',
         'allow localhost and private network addresses (local development only)'

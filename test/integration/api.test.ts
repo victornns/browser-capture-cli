@@ -275,8 +275,9 @@ describe('public API (real Chromium + local server)', () => {
         ...LOCAL,
         crawl: { maxDepth: 0 },
       });
-      // A 404 still loads as a page (status codes are not interpreted yet).
-      expect(result.pages).toHaveLength(1);
+      // 4xx/5xx responses are errors, not pages.
+      expect(result.pages).toEqual([]);
+      expect(result.errors.map((e) => [e.error.code, e.status])).toEqual([['HTTP_ERROR', 404]]);
       expect(result.rejected.map((r) => r.error.code)).toEqual(['INVALID_URL']);
       expect(result.ok).toBe(false);
     });

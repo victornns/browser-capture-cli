@@ -6,10 +6,9 @@ export function getFilenameFromUrl(url: string, extension: string = ''): string 
   try {
     let pathname = new URL(url).pathname;
 
-    // Remove leading slash
-    if (pathname.startsWith('/')) {
-      pathname = pathname.slice(1);
-    }
+    // Remove leading and trailing slashes (`/about/` and `/about` share a name; the run's
+    // FilenameRegistry keeps both files if both are captured)
+    pathname = pathname.replace(/^\/+|\/+$/g, '');
 
     // Replace slashes with dashes
     let filename = pathname.replace(/\//g, '-');

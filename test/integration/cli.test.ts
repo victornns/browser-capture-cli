@@ -276,6 +276,65 @@ describe('CLI', () => {
       expect(stdout).toBe('');
       expect(fs.readFileSync(file, 'utf8')).toBe(`${server.url('/')}\n`);
     });
+
+    it('accepts strategy, limits, scope, path filters and robots flags', async () => {
+      const { code, stdout, stderr } = await run([
+        'crawl',
+        server.url('/'),
+        '--strategy',
+        'links',
+        '--max-pages',
+        '2',
+        '--max-duration',
+        '60000',
+        '--crawl-delay',
+        '0',
+        '--scope',
+        'origin',
+        '--include',
+        '/about,/contact',
+        '--exclude',
+        '/contact',
+        '--ignore-robots-txt',
+        '--allow-private-network',
+      ]);
+      expect(code).toBe(0);
+      expect(stdout.trim().split('\n')).toEqual([server.url('/'), server.url('/about')]);
+      expect(stderr).toMatch(/stop: (completed|max-pages), strategy: links, robots\.txt: disabled/);
+    });
+
+    it.each([
+      [['--strategy', 'bfs'], 'unknown strategy'],
+      [['--scope', 'world'], 'unknown scope'],
+      [['--max-pages', 'many'], 'non-numeric limit'],
+      [['--max-pages', '0'], 'zero pages (API validation)'],
+      [['--include', 'about'], 'relative path pattern (API validation)'],
+    ])('exits 2 for invalid crawl flags: %j (%s)', async (flags) => {
+      const { code } = await run(['crawl', 'https://example.com/', ...flags]);
+      expect(code).toBe(2);
+    });
+
+    it('enables crawling in capture with --crawl and the same flags', async () => {
+      const { code, stderr } = await run([
+        'capture',
+        server.url('/'),
+        '--crawl',
+        '--strategy',
+        'links',
+        '--max-pages',
+        '2',
+        '--crawl-delay',
+        '0',
+        '-v',
+        'mobile',
+        '-o',
+        dir,
+        '--allow-private-network',
+      ]);
+      expect(code).toBe(0);
+      expect(stderr).toContain('stop: max-pages');
+      expect(fs.readdirSync(dir).sort()).toEqual(['about-mobile.png', 'index-mobile.png']);
+    });
   });
 
   describe('executable entrypoint', () => {

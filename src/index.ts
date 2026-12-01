@@ -9,7 +9,9 @@ export type {
   CaptureResult,
   CaptureStats,
   CrawlOptions,
+  CrawlReport,
   CrawlResult,
+  CrawlTotals,
   ProgressEvent,
   RunOptions,
   Target,
@@ -30,7 +32,9 @@ export type {
   BrowserSettings,
   CaptureLimits,
   ColorScheme,
+  CrawlScope,
   CrawlSettings,
+  CrawlStrategy,
   CustomViewport,
   DeviceViewport,
   ImageFormat,
@@ -45,7 +49,19 @@ export type {
 
 export { readUrlFile, parseUrlList } from './input/url-file.js';
 
-export type { CrawledPage, CrawlFailure } from './crawler/crawler.js';
+export type {
+  CrawledPage,
+  CrawlFailure,
+  CrawlSkip,
+  CrawlStats,
+  CrawlStopReason,
+  CrawlWarning,
+  CrawlWarningCode,
+  DiscoverySource,
+  RobotsStatus,
+  SeedCrawlSummary,
+  SkipReason,
+} from './crawler/types.js';
 export type {
   ScreenshotFailure,
   ScreenshotOutcome,

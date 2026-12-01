@@ -12,12 +12,33 @@ export function createReporter(write: (text: string) => void) {
         case 'target:rejected':
           write(`[rejected] ${event.rejection.input}: ${event.rejection.error.message}\n`);
           break;
-        case 'crawl:page':
-          write(`[crawl] ${event.page.url} (depth ${event.page.depth})\n`);
+        case 'crawl:page': {
+          const { page } = event;
+          const redirected = page.requestedUrl !== page.url ? ` (from ${page.requestedUrl})` : '';
+          write(`[crawl] ${page.url}${redirected} [${page.source}, depth ${page.depth}]\n`);
           break;
+        }
         case 'crawl:error':
           write(`[crawl] FAILED ${event.failure.url}: ${event.failure.error.message}\n`);
           break;
+        case 'crawl:warning':
+          write(`[crawl] warning ${event.warning.code}: ${event.warning.message}\n`);
+          break;
+        case 'crawl:done': {
+          const { summary } = event;
+          const skipped = Object.entries(summary.stats.skipped)
+            .filter(([reason]) => reason !== 'duplicate')
+            .map(([reason, count]) => `${reason} ${count}`)
+            .join(', ');
+          write(
+            `[crawl] ${summary.seed}: ${summary.stats.pages} page(s), stop: ${summary.stopReason}, ` +
+              `strategy: ${summary.strategy}, robots.txt: ${summary.robots}` +
+              (summary.sitemaps.length ? `, sitemaps: ${summary.sitemaps.length}` : '') +
+              (skipped ? `, skipped: ${skipped}` : '') +
+              '\n'
+          );
+          break;
+        }
         case 'screenshot': {
           const { result, index, total } = event;
           const percent = Math.round((index / total) * 100);
@@ -58,6 +79,8 @@ export function createReporter(write: (text: string) => void) {
       write(
         `\nCrawl: ${result.pages.length} page(s) found` +
           (result.errors.length ? `, ${result.errors.length} error(s)` : '') +
+          (result.skipped.length ? `, ${result.skipped.length} skipped` : '') +
+          (result.warnings.length ? `, ${result.warnings.length} warning(s)` : '') +
           (result.rejected.length ? `, ${result.rejected.length} URL(s) rejected` : '') +
           ` in ${seconds(result.durationMs)}` +
           (destination ? `\nSaved to: ${destination}` : '') +

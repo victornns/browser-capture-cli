@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 export interface RouteResponse {
   status?: number;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Buffer;
   /** Delay before responding, in milliseconds. */
   delay?: number;
 }
