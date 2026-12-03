@@ -64,7 +64,7 @@ takeScreenshot(url, viewport, plan)
                      → removeSelectors → fonts → images → layout stability → delay
     captureImage     ONE PNG buffer: viewport, or full page clipped to limits (no viewport resize)
   page closed
-  exportImage        per missing format: png = buffer + XMP iTXt chunk, webp/avif = sharp(buffer).withXmp()
+  exportImage        per missing format: png = buffer + XMP iTXt chunk, webp (lossless by default, `exact`) / avif = sharp(buffer).withXmp()
                      → atomic commit (stale files under skip are replaced); stops between files on abort
 ```
 
@@ -79,8 +79,9 @@ takeScreenshot(url, viewport, plan)
 - **Status**: `success` (captured; all files written or kept), `skipped` (all files existed, no navigation),
   `partial` (some files failed), `failed` (nothing written), `cancelled` (abort/stop/time limit; files written
   before the interruption are reported).
-- **Output** (`screenshot/naming.ts`, `security/output.ts`): `<host>/<path>/<variant>.<format>`; lossy URL
-  representations get `~<sha256-10>`; the existing-files policy is checked before navigating and again at commit
+- **Output** (`screenshot/naming.ts`, `security/output.ts`): `<host>/<path>/<variant>.<format>`; directories follow the
+  route without hash suffixes; `OutputRegistry` gives a numeric file-name suffix + `FILENAME_COLLISION` warning when
+  distinct URLs share a name; the existing-files policy is checked before navigating and again at commit
   (temp file + rename for `overwrite`, hard link / exclusive copy otherwise); directories are created level by level
   and must not be symlinks.
 - **Limits** (`config/viewports.ts`): viewports are validated against `maxHeight`/`maxPixels` and the 16383 px

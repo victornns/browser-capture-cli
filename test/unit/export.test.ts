@@ -8,7 +8,7 @@ import { embedPngXmp, fingerprintXmp, readFingerprint } from '../../src/screensh
 import { type CapturedImage, readPngSize } from '../../src/screenshot/image.js';
 import { symlinkOrSkip } from '../helpers/files.js';
 
-const QUALITY = { webp: 90, avif: 80 };
+const QUALITY: { webp: number | 'lossless'; avif: number } = { webp: 'lossless', avif: 80 };
 const MAX_PIXELS = 50_000_000;
 
 async function pngImage(width: number, height: number): Promise<CapturedImage> {
@@ -89,6 +89,22 @@ describe('encodeImage', () => {
     const low = await encodeImage(noisy, 'webp', { ...QUALITY, webp: 10 }, MAX_PIXELS);
     const high = await encodeImage(noisy, 'webp', { ...QUALITY, webp: 100 }, MAX_PIXELS);
     expect(low.length).toBeLessThan(high.length);
+  });
+
+  it('encodes lossless WebP with identical pixels, including transparent areas', async () => {
+    const raw = Buffer.from(
+      Array.from({ length: 64 * 64 * 4 }, (_, i) =>
+        i % 4 === 3 ? (i % 8 === 3 ? 0 : 255) : (i * 7919) % 256
+      )
+    );
+    const source = await sharp(raw, { raw: { width: 64, height: 64, channels: 4 } })
+      .png()
+      .toBuffer();
+    const webp = await encodeImage(source, 'webp', QUALITY, MAX_PIXELS);
+    const decoded = await sharp(webp).ensureAlpha().raw().toBuffer();
+    expect(decoded.equals(raw)).toBe(true);
+    const lossy = await encodeImage(source, 'webp', { ...QUALITY, webp: 90 }, MAX_PIXELS);
+    expect((await sharp(lossy).ensureAlpha().raw().toBuffer()).equals(raw)).toBe(false);
   });
 });
 

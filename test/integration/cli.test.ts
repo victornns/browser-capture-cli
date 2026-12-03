@@ -129,6 +129,8 @@ describe('CLI', () => {
         'mobile,desktop',
         '--output',
         dir,
+        '--formats',
+        'png',
         '--allow-private-network',
       ]);
       expect(code).toBe(0);
@@ -149,6 +151,8 @@ describe('CLI', () => {
         server.url('/about'),
         '-v',
         'mobile',
+        '-f',
+        'png',
         '-o',
         dir,
         '--allow-private-network',
@@ -182,7 +186,7 @@ describe('CLI', () => {
         `export default ${JSON.stringify({
           output,
           network: { allowPrivateNetwork: true },
-          domains: { '127.0.0.1': { viewports: ['tablet'] } },
+          domains: { '127.0.0.1': { viewports: ['tablet'], formats: ['png'] } },
         })};`
       );
 
@@ -370,9 +374,12 @@ describe('CLI', () => {
       expect(code).toBe(0);
       expect(stderr).toContain('stop: max-pages');
       const host = hostDir(server.url('/'));
+      // Default formats: lossless PNG and WebP.
       expect(listFiles(dir)).toEqual([
         `${host}/about/mobile-420x932.png`,
+        `${host}/about/mobile-420x932.webp`,
         `${host}/index/mobile-420x932.png`,
+        `${host}/index/mobile-420x932.webp`,
       ]);
     });
   });

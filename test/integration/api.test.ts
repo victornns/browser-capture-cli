@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -48,7 +49,7 @@ describe('public API (real Chromium + local server)', () => {
   });
 
   describe('capture()', () => {
-    it('captures a single URL with the default viewports and format', async () => {
+    it('captures a single URL with the default viewports and formats (lossless PNG and WebP)', async () => {
       const result = await capture(server.url('/'), { ...PRIVATE_NETWORK, output: outputDir });
 
       expect(result.ok).toBe(true);
@@ -65,8 +66,8 @@ describe('public API (real Chromium + local server)', () => {
         partial: 0,
         cancelled: 0,
         rejected: 0,
-        files: 4,
-        filesWritten: 4,
+        files: 8,
+        filesWritten: 8,
         filesSkipped: 0,
         filesFailed: 0,
         retries: 0,
@@ -110,9 +111,18 @@ describe('public API (real Chromium + local server)', () => {
           width: 1440,
           height: 1500,
         }),
+        expect.objectContaining({
+          status: 'success',
+          format: 'webp',
+          path: shot.path.replace(/\.png$/, '.webp'),
+        }),
       ]);
       expect(pngSize(fs.readFileSync(shot.path))).toEqual({ width: 1440, height: 1500 });
-      expect(result.files).toHaveLength(4);
+      // WebP is lossless: same pixels as the PNG capture.
+      const png = await sharp(shot.path).ensureAlpha().raw().toBuffer();
+      const webp = await sharp(shot.files[1]!.path).ensureAlpha().raw().toBuffer();
+      expect(webp.equals(png)).toBe(true);
+      expect(result.files).toHaveLength(8);
       expect(typeof shot.durationMs).toBe('number');
       expect(Date.parse(result.startedAt)).not.toBeNaN();
     });
@@ -126,7 +136,11 @@ describe('public API (real Chromium + local server)', () => {
           server.url('/#duplicate'),
         ],
         // Per-URL settings override the global config (but not explicit options).
-        { ...PRIVATE_NETWORK, config: { viewports: ['desktop'], delay: 0 }, output: outputDir }
+        {
+          ...PRIVATE_NETWORK,
+          config: { viewports: ['desktop'], formats: ['png'], delay: 0 },
+          output: outputDir,
+        }
       );
 
       expect(result.ok).toBe(true);
@@ -336,6 +350,7 @@ describe('public API (real Chromium + local server)', () => {
         ...LOCAL,
         browser,
         output: outputDir,
+        formats: ['png'],
         concurrency: 1,
         signal: controller.signal,
         onProgress: (event) => {

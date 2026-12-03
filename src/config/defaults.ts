@@ -45,8 +45,8 @@ export const VIEWPORT_BOUNDS = Object.freeze({
 
 export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreeze({
   viewports: [...VIEWPORT_NAMES],
-  formats: ['png'],
-  quality: { webp: 90, avif: 80 },
+  formats: ['png', 'webp'],
+  quality: { webp: 'lossless', avif: 80 },
   fullPage: true,
   autoScroll: true,
   waitForFonts: true,

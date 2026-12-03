@@ -5,7 +5,6 @@ import {
   OutputRegistry,
   pageDirectory,
   sanitizeSegment,
-  urlHash,
 } from '../../src/screenshot/naming.js';
 
 const dir = (url: string) => pageDirectory(new URL(url)).join('/');
@@ -31,37 +30,22 @@ describe('pageDirectory', () => {
     expect(dir('http://[::1]:8080/')).toBe('http_ipv6_--1_8080/index');
   });
 
-  it('adds a stable hash when the URL is not represented exactly', () => {
-    const hash = (url: string) => urlHash(new URL(url).href);
-    expect(dir('https://example.com/list?page=2')).toBe(
-      `example.com/list~${hash('https://example.com/list?page=2')}`
-    );
-    expect(dir('https://example.com/about/')).toBe(
-      `example.com/about~${hash('https://example.com/about/')}`
-    );
-    expect(dir('https://example.com/About')).toMatch(/^example\.com\/about~[0-9a-f]{10}$/);
-    expect(dir('https://example.com/caf%C3%A9')).toMatch(/^example\.com\/caf~[0-9a-f]{10}$/);
-    expect(dir('https://example.com/?q=1')).toMatch(/^example\.com\/index~[0-9a-f]{10}$/);
+  it('preserves the route hierarchy without hash suffixes', () => {
+    expect(dir('https://example.com/sobre')).toBe('example.com/sobre');
+    expect(dir('https://example.com/sobre/')).toBe('example.com/sobre');
+    expect(dir('https://example.com/list?page=2')).toBe('example.com/list');
+    expect(dir('https://example.com/About')).toBe('example.com/about');
+    expect(dir('https://example.com/caf%C3%A9')).toBe('example.com/caf');
+    expect(dir('https://example.com/?q=1')).toBe('example.com/index');
+    for (const url of ['https://example.com/x?y=1', 'https://example.com/' + 'a'.repeat(200)]) {
+      expect(dir(url)).not.toContain('~');
+    }
   });
 
-  it('keeps every variant distinct', () => {
-    const urls = [
-      'https://example.com/',
-      'https://example.com/index',
-      'http://example.com/',
-      'https://example.com:8443/',
-      'https://example.com/about',
-      'https://example.com/about/',
-      'https://example.com/About',
-      'https://example.com/list?page=1',
-      'https://example.com/list?page=2',
-      'https://example.com/list?b=2&a=1',
-      'https://example.com/list?a=1&b=2',
-      'https://example.com/a%20b',
-      'https://example.com/a-b',
-    ];
-    const dirs = urls.map(dir);
-    expect(new Set(dirs.map((d) => d.toLowerCase())).size).toBe(urls.length);
+  it('maps equivalent URLs to the same directory (collisions are resolved by the registry)', () => {
+    expect(dir('https://example.com/about')).toBe(dir('https://example.com/about/'));
+    expect(dir('https://example.com/about')).toBe(dir('https://example.com/About'));
+    expect(dir('https://example.com/')).toBe(dir('https://example.com/index'));
   });
 
   it('is deterministic', () => {
@@ -72,7 +56,6 @@ describe('pageDirectory', () => {
     const long = `https://example.com/${'a'.repeat(100)}/${Array.from({ length: 40 }, (_, i) => `segment-${i}`).join('/')}`;
     const segments = pageDirectory(new URL(long));
     expect(segments.join('/').length).toBeLessThanOrEqual(200);
-    expect(segments.at(-1)).toMatch(/~[0-9a-f]{10}$/);
     for (const url of [
       long,
       'https://example.com/con/aux.txt',
@@ -91,19 +74,19 @@ describe('pageDirectory', () => {
   });
 
   it('never clashes with output files or the manifests directory', () => {
-    // A path segment that looks like an output file gets a "~".
-    expect(dir('https://example.com/a/desktop-1440x900.png/b')).toContain('desktop-1440x900.png~');
+    // A path segment that looks like an output file gets a trailing "_".
+    expect(dir('https://example.com/a/desktop-1440x900.png/b')).toContain('desktop-1440x900.png_');
     // Host directories never start with "_" (reserved for _manifests).
-    expect(hostDirectory(new URL('https://_manifests/')).value.startsWith('_')).toBe(false);
+    expect(hostDirectory(new URL('https://_manifests/')).startsWith('_')).toBe(false);
   });
 });
 
 describe('sanitizeSegment', () => {
-  it('reports whether the segment was kept exactly', () => {
-    expect(sanitizeSegment('docs')).toEqual({ value: 'docs', exact: true });
-    expect(sanitizeSegment('Docs')).toEqual({ value: 'docs', exact: false });
-    expect(sanitizeSegment('con')).toEqual({ value: '_con', exact: false });
-    expect(sanitizeSegment('...')).toEqual({ value: 'segment', exact: false });
+  it('normalizes segments to safe names', () => {
+    expect(sanitizeSegment('docs')).toBe('docs');
+    expect(sanitizeSegment('Docs')).toBe('docs');
+    expect(sanitizeSegment('con')).toBe('_con');
+    expect(sanitizeSegment('...')).toBe('segment');
   });
 });
 
@@ -145,5 +128,32 @@ describe('OutputRegistry', () => {
     const second = registry.plan('https://example.com/', variant(), ['png']);
     expect(second.baseName).toBe('desktop-1440x900-2');
     expect(second.collided).toBe(true);
+  });
+
+  it('gives colliding URLs distinct files in the same directory', () => {
+    const registry = new OutputRegistry();
+    const urls = [
+      'https://example.com/about',
+      'https://example.com/about/',
+      'https://example.com/About?x=1',
+    ];
+    const plans = urls.map((url) => registry.plan(url, variant(), ['png', 'webp']));
+    expect(plans.map((p) => p.files.png)).toEqual([
+      'example.com/about/desktop-1440x900.png',
+      'example.com/about/desktop-1440x900-2.png',
+      'example.com/about/desktop-1440x900-3.png',
+    ]);
+    expect(plans.map((p) => p.collided)).toEqual([false, true, true]);
+  });
+
+  it('compares paths case-insensitively and keeps different viewports apart', () => {
+    const registry = new OutputRegistry();
+    registry.plan('https://example.com/a', variant(), ['png']);
+    const mobile = registry.plan(
+      'https://example.com/a/',
+      variant({ viewport: { name: 'mobile', width: 420, height: 932, deviceScaleFactor: 1 } }),
+      ['png']
+    );
+    expect(mobile.collided).toBe(false);
   });
 });

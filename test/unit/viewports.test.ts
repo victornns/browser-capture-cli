@@ -186,8 +186,8 @@ describe('capture options resolution', () => {
       limits: s.limits,
       userAgent: s.userAgent,
     }).toEqual({
-      formats: ['png'],
-      quality: { webp: 90, avif: 80 },
+      formats: ['png', 'webp'],
+      quality: { webp: 'lossless', avif: 80 },
       fullPage: true,
       autoScroll: true,
       waitForFonts: true,
@@ -219,6 +219,15 @@ describe('capture options resolution', () => {
     expect(s.autoScroll).toBe(false);
   });
 
+  it('accepts lossless and lossy WebP quality', () => {
+    expect(
+      resolveTargetSettings(url, { explicit: { quality: { webp: 'lossless' } } }).quality.webp
+    ).toBe('lossless');
+    expect(resolveTargetSettings(url, { explicit: { quality: { webp: 75 } } }).quality.webp).toBe(
+      75
+    );
+  });
+
   it('replaces selector arrays and applies domain-level capture settings', () => {
     const s = resolveTargetSettings(url, {
       config: {
@@ -237,6 +246,7 @@ describe('capture options resolution', () => {
     ['duplicate formats', { formats: ['png', 'png'] }],
     ['empty formats', { formats: [] }],
     ['quality 0', { quality: { webp: 0 } }],
+    ['webp quality string', { quality: { webp: 'high' } }],
     ['quality 101', { quality: { avif: 101 } }],
     ['png quality', { quality: { png: 90 } }],
     ['negative delay', { delay: -1 }],

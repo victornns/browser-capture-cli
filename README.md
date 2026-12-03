@@ -94,8 +94,11 @@ For full-page screenshots, the final image height depends on the rendered page c
 | Format | Quality | Default |
 | --- | --- | --- |
 | PNG | Lossless | Yes |
-| WebP | 90 | No |
+| WebP | Lossless (pixel-exact, converted with Sharp) | Yes |
+| WebP (lossy) | 1–100, via `--webp-quality` | No |
 | AVIF | 80, 4:4:4 chroma subsampling | No |
+
+The default formats are `png` and `webp`, both lossless. WebP is lossless unless a numeric quality is set; AVIF is always opt-in (`--formats png,webp,avif`).
 
 Each page is captured once per viewport. Additional image formats are generated from the original capture without navigating to the page again.
 
@@ -219,7 +222,7 @@ The `@2` suffix sets the device scale factor to `2`.
 
 #### Select image formats
 
-Export WebP images:
+Export lossless WebP only:
 
 ```bash
 npm run cli -- capture https://example.com --formats webp
@@ -231,7 +234,7 @@ Export all supported formats:
 npm run cli -- capture https://example.com --formats png,webp,avif
 ```
 
-Customize compression quality:
+Use lossy WebP and customize AVIF quality (`--webp-quality lossless` is the default):
 
 ```bash
 npm run cli -- capture https://example.com \
@@ -374,7 +377,7 @@ Only enable private network access for trusted targets.
 | `-o, --output <directory>` | Set the output directory |
 | `-v, --viewports <list>` | Select presets or custom viewports |
 | `-f, --formats <list>` | Select image formats |
-| `--webp-quality <number>` | Set WebP compression quality |
+| `--webp-quality <lossless\|number>` | Use lossless WebP (default) or lossy quality 1–100 |
 | `--avif-quality <number>` | Set AVIF compression quality |
 | `--full-page` | Enable full-page capture |
 | `--no-full-page` | Capture only the viewport |
@@ -463,7 +466,7 @@ Configuration can define shared defaults, domain-specific settings, and individu
   "viewports": ["mobile", "desktop"],
   "formats": ["png", "webp"],
   "quality": {
-    "webp": 90,
+    "webp": "lossless",
     "avif": 80
   },
   "hideSelectors": [".cookie-banner"],
@@ -630,7 +633,9 @@ desktop-1440x900-dark.png
 
 The dimensions in file names represent the configured viewport, not necessarily the final dimensions of a full-page screenshot.
 
-URL variations that cannot be represented directly in filesystem paths receive deterministic hash suffixes.
+Directories follow the route hierarchy with no hash suffixes (`https://example.com/sobre` → `output/example.com/sobre/`). Path segments are lowercased and sanitized, and the query string and trailing slash are ignored.
+
+Different URLs can map to the same directory (for example `/sobre`, `/sobre/`, `/Sobre` and `/sobre?page=2`). Collisions are never resolved by overwriting: within a run, the second and later captures get a numeric file name suffix (`desktop-1440x900-2.png`, `-3`, …) and a `FILENAME_COLLISION` warning. The `url` of each file in the manifest identifies its source.
 
 ### Execution manifests
 

@@ -29,6 +29,7 @@ describe('Chromium smoke test', () => {
     explicit: {
       crawl: { maxDepth: 1, delay: 0 },
       network: { allowPrivateNetwork: true },
+      formats: ['png'],
       delay: 0,
     },
   });

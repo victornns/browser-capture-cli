@@ -425,6 +425,7 @@ describe('crawler (real Chromium + local servers)', () => {
           browser,
           output,
           viewports: ['mobile'],
+          formats: ['png'],
           delay: 0,
           autoScroll: false,
           crawl: {

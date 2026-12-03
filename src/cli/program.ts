@@ -15,6 +15,7 @@ import {
   InputError,
   IMAGE_FORMATS,
   type ImageFormat,
+  type WebpQuality,
   loadConfig,
   readUrlFile,
   type ViewportInput,
@@ -57,7 +58,7 @@ interface CaptureCliOptions extends CommonOptions {
   output?: string;
   viewports?: ViewportInput[];
   formats?: ImageFormat[];
-  webpQuality?: number;
+  webpQuality?: WebpQuality;
   avifQuality?: number;
   fullPage?: boolean;
   crawl?: true;
@@ -122,6 +123,15 @@ export function parseFormats(value: string): ImageFormat[] {
     }
   }
   return [...new Set(formats)] as ImageFormat[];
+}
+
+function parseWebpQuality(value: string): WebpQuality {
+  if (value === 'lossless') return value;
+  try {
+    return parseQuality(value);
+  } catch {
+    throw new InvalidArgumentError('Expected "lossless" or an integer between 1 and 100.');
+  }
 }
 
 function parseQuality(value: string): number {
@@ -314,10 +324,14 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
       )
       .option(
         '-f, --formats <list>',
-        `comma-separated formats: ${IMAGE_FORMATS.join(', ')} (default: "png")`,
+        `comma-separated formats: ${IMAGE_FORMATS.join(', ')} (default: "png,webp")`,
         parseFormats
       )
-      .option('--webp-quality <n>', 'WebP quality 1-100 (default: 90)', parseQuality)
+      .option(
+        '--webp-quality <n>',
+        'WebP quality: "lossless" or 1-100 (default: lossless)',
+        parseWebpQuality
+      )
       .option('--avif-quality <n>', 'AVIF quality 1-100 (default: 80)', parseQuality)
       .option('--full-page', 'capture the full scrollable page (default)')
       .option('--no-full-page', 'capture only the viewport')

@@ -107,7 +107,12 @@ const limitsSchema = z.strictObject({
 const targetShape = {
   viewports: viewportsSchema.optional(),
   formats: formatsSchema.optional(),
-  quality: z.strictObject({ webp: quality.optional(), avif: quality.optional() }).optional(),
+  quality: z
+    .strictObject({
+      webp: z.union([quality, z.literal('lossless')]).optional(),
+      avif: quality.optional(),
+    })
+    .optional(),
   fullPage: z.boolean().optional(),
   autoScroll: z.boolean().optional(),
   waitForFonts: z.boolean().optional(),

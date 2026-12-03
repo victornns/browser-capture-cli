@@ -71,7 +71,9 @@ export async function encodeImage(
   let image = sharp(png, { limitInputPixels: maxPixels });
   image =
     format === 'webp'
-      ? image.webp({ quality: quality.webp })
+      ? image.webp(
+          quality.webp === 'lossless' ? { lossless: true, exact: true } : { quality: quality.webp }
+        )
       : image.avif({ quality: quality.avif, chromaSubsampling: AVIF_CHROMA_SUBSAMPLING });
   if (xmp) image = image.withXmp(xmp);
   return image.toBuffer();

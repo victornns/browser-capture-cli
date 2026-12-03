@@ -45,6 +45,7 @@ export type {
   ImageFormat,
   NetworkSettings,
   QualitySettings,
+  WebpQuality,
   RunSettings,
   TargetSettings,
   UrlConfig,

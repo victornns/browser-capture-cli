@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
 
 /**
@@ -8,10 +7,12 @@ import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
  *
  * - `<host>`: hostname, `http_` prefix for plain HTTP, `_<port>` for non-default ports.
  * - `<path>`: one directory per path segment; `index` for the root path.
- * - Segments are lowercase `[a-z0-9._-]`. Whenever the URL cannot be represented exactly
- *   (query string, trailing slash, characters that had to be replaced, uppercase letters,
- *   reserved or over-long names), the last directory gets `~<hash>` — a stable hash of the
- *   normalized URL. `~` is never produced otherwise, so hashed and plain names cannot collide.
+ * - Segments are lowercase `[a-z0-9._-]`; characters outside it are replaced by `-`. The
+ *   hierarchy follows the route, with no hash or marker: `/sobre` -> `<host>/sobre/`.
+ * - Different URLs can map to the same directory (`/about`, `/about/`, `/About`, `?page=2`).
+ *   That is never resolved silently: {@link OutputRegistry} detects when a file name is already
+ *   taken in the run and gives it a numeric suffix (`-2`, `-3`, ...), reported as a
+ *   `FILENAME_COLLISION` warning, so nothing is overwritten.
  * - The file name encodes viewport, CSS size, pixel density (when not 1), viewport-only mode
  *   and dark color scheme, so different captures never share a file.
  *
@@ -21,22 +22,12 @@ import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
 
 const SEGMENT_MAX = 60;
 const PATH_MAX = 160;
-const HASH_LENGTH = 10;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
-/** Segments that look like our output files get a `~` so they never clash with a file. */
+/** Segments that look like our output files get a trailing `_` so they never clash with a file. */
 const OUTPUT_LIKE = /\.(png|webp|avif|json|tmp)$/i;
 
-export function urlHash(url: string): string {
-  return createHash('sha256').update(url).digest('hex').slice(0, HASH_LENGTH);
-}
-
-interface Segment {
-  value: string;
-  exact: boolean;
-}
-
 /** Maps a raw (percent-encoded) URL component to a safe directory name. */
-export function sanitizeSegment(raw: string): Segment {
+export function sanitizeSegment(raw: string): string {
   let decoded = raw;
   try {
     decoded = decodeURIComponent(raw);
@@ -48,37 +39,30 @@ export function sanitizeSegment(raw: string): Segment {
     .replace(/[^a-z0-9._-]+/g, '-')
     .replace(/-{2,}/g, '-')
     .replace(/^[._-]+|[._-]+$/g, '');
-  let exact = value === raw;
 
-  if (!value) {
-    value = 'segment';
-    exact = false;
-  }
+  if (!value) value = 'segment';
   if (WINDOWS_RESERVED.test(value.split('.')[0]!)) {
     value = `_${value}`;
-    exact = false;
   }
   if (value.length > SEGMENT_MAX) {
     value = value.slice(0, SEGMENT_MAX).replace(/[._-]+$/, '');
-    exact = false;
   }
   if (OUTPUT_LIKE.test(value)) {
-    value = `${value}~`;
-    exact = false;
+    value = `${value}_`;
   }
-  return { value, exact };
+  return value;
 }
 
 /** `example.com`, `http_example.com`, `example.com_8443`, `http_127.0.0.1_3000`, `ipv6_--1`. */
-export function hostDirectory(url: URL): Segment {
+export function hostDirectory(url: URL): string {
   const prefix = url.protocol === 'http:' ? 'http_' : '';
   const port = url.port ? `_${url.port}` : '';
   if (url.hostname.startsWith('[')) {
     const address = url.hostname.slice(1, -1).replace(/:/g, '-');
-    return { value: `${prefix}ipv6_${address}${port}`, exact: true };
+    return `${prefix}ipv6_${address}${port}`;
   }
   const host = sanitizeSegment(url.hostname);
-  return { value: `${prefix}${host.value}${port}`, exact: host.exact };
+  return `${prefix}${host}${port}`;
 }
 
 /** Directory segments (relative to the output root) for a page URL. */
@@ -87,7 +71,6 @@ export function pageDirectory(url: URL): string[] {
   const raw = url.pathname.split('/').slice(1);
   const isRoot = url.pathname === '/';
   const trailingSlash = !isRoot && raw.at(-1) === '';
-  let exact = host.exact && !url.search && !trailingSlash;
 
   const segments: string[] = [];
   if (isRoot) {
@@ -95,16 +78,12 @@ export function pageDirectory(url: URL): string[] {
   } else {
     const parts = trailingSlash ? raw.slice(0, -1) : raw;
     for (const part of parts) {
-      const segment = sanitizeSegment(part);
-      exact &&= segment.exact;
-      segments.push(segment.value);
+      segments.push(sanitizeSegment(part));
     }
-    // "/index" would share the root page's directory.
-    if (segments.length === 1 && segments[0] === 'index') exact = false;
   }
 
   // Bound the total length, keeping the leading segments.
-  let length = host.value.length;
+  let length = host.length;
   let kept = 0;
   while (kept < segments.length && length + segments[kept]!.length + 1 <= PATH_MAX) {
     length += segments[kept]!.length + 1;
@@ -113,13 +92,9 @@ export function pageDirectory(url: URL): string[] {
   if (kept < segments.length) {
     segments.length = Math.max(kept, 1);
     segments[segments.length - 1] = segments.at(-1)!.slice(0, SEGMENT_MAX);
-    exact = false;
   }
 
-  if (!exact) {
-    segments[segments.length - 1] = `${segments.at(-1)}~${urlHash(url.href)}`;
-  }
-  return [host.value, ...segments];
+  return [host, ...segments];
 }
 
 export interface CaptureVariant {
@@ -144,13 +119,13 @@ export interface OutputPlan {
   baseName: string;
   /** Relative path (forward slashes) per format. */
   files: Partial<Record<ImageFormat, string>>;
-  /** True when the run registry had to add a suffix (should not happen with distinct URLs). */
+  /** True when the run registry had to add a suffix (distinct URLs can share a directory). */
   collided: boolean;
 }
 
 /**
- * Reserves output paths for one run. Paths are compared case-insensitively; a duplicate
- * (only possible on a hash collision) gets a numeric suffix instead of overwriting.
+ * Reserves output paths for one run. Paths are compared case-insensitively; a file name
+ * already taken in this run gets a numeric suffix instead of overwriting.
  */
 export class OutputRegistry {
   readonly #used = new Set<string>();

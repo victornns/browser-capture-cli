@@ -38,6 +38,7 @@ describe('screenshot engine (real Chromium + local server)', () => {
   const options = (overrides: CaptureOptions = {}): CaptureOptions => ({
     network: { allowPrivateNetwork: true },
     viewports: ['desktop'],
+    formats: ['png'],
     delay: 0,
     browser,
     output: outputDir,
@@ -244,10 +245,11 @@ describe('screenshot engine (real Chromium + local server)', () => {
       expect(files).toHaveLength(3);
       expect(files).toContain(`${hostDir(server.url('/'))}/tall/desktop-1440x900-viewport.png`);
       expect(files).toContain(`http_localhost_${server.port}/tall/desktop-1440x900-viewport.png`);
+      // /tall?x=1 shares the directory of /tall: explicit suffix + warning, no overwrite.
+      expect(files).toContain(`${hostDir(server.url('/'))}/tall/desktop-1440x900-viewport-2.png`);
       expect(
-        files.some((f) => /\/tall~[0-9a-f]{10}\/desktop-1440x900-viewport\.png$/.test(f))
-      ).toBe(true);
-      expect(result.screenshots.every((s) => s.warnings.length === 0)).toBe(true);
+        result.screenshots.filter((s) => s.warnings.some((w) => w.code === 'FILENAME_COLLISION'))
+      ).toHaveLength(1);
     });
   });
 

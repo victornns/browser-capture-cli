@@ -23,6 +23,7 @@ describe('capture runs (real Chromium + local server)', () => {
   const options = (overrides: CaptureOptions = {}): CaptureOptions => ({
     network: { allowPrivateNetwork: true },
     viewports: ['mobile'],
+    formats: ['png'],
     delay: 0,
     autoScroll: false,
     waitForImages: false,

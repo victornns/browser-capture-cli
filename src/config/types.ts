@@ -43,9 +43,14 @@ export interface Viewport {
 
 export type ImageFormat = 'png' | 'webp' | 'avif';
 
+/** WebP encoding mode: `'lossless'` or a lossy quality from 1 to 100. */
+export type WebpQuality = number | 'lossless';
+
 export interface QualitySettings {
-  /** 1–100. Default: `90`. */
-  webp?: number;
+  /**
+   * `'lossless'` (default) keeps every pixel exactly; 1–100 selects lossy WebP.
+   */
+  webp?: WebpQuality;
   /** 1–100. Default: `80` (chroma subsampling 4:4:4). */
   avif?: number;
 }
@@ -135,7 +140,7 @@ export interface NetworkSettings {
 export interface TargetSettings {
   /** Viewports to capture. Default: `['mobile', 'tablet', 'desktop', 'wide']`. */
   viewports?: ViewportInput[];
-  /** Output formats, all derived from a single PNG capture. Default: `['png']`. */
+  /** Output formats, all derived from a single PNG capture. Default: `['png', 'webp']` (both lossless). */
   formats?: ImageFormat[];
   quality?: QualitySettings;
   /** Capture the full scrollable page instead of the viewport only. Default: `true`. */
