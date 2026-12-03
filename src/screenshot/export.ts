@@ -1,24 +1,32 @@
-import { writeFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { AVIF_CHROMA_SUBSAMPLING } from '../config/defaults.js';
-import type { ImageFormat, QualitySettings } from '../config/types.js';
+import type { ExistingFilesPolicy, ImageFormat, QualitySettings } from '../config/types.js';
 import { type OperationError, toOperationError } from '../errors.js';
-import { resolveOutputFile } from '../security/output.js';
+import { commitFile } from '../security/output.js';
 import type { CapturedImage } from './image.js';
 
 interface FileBase {
   url: string;
   viewport: string;
   format: ImageFormat;
+  /** Absolute path (planned path for failures). */
+  path: string;
+  /** Path relative to the output root, with forward slashes. */
+  relativePath: string;
 }
 
 export interface FileSuccess extends FileBase {
   status: 'success';
-  /** Absolute path. */
-  path: string;
   /** Physical pixel dimensions. */
   width: number;
   height: number;
+  bytes: number;
+}
+
+/** The file already existed and was kept (`existingFiles: 'skip'`). */
+export interface FileSkipped extends FileBase {
+  status: 'skipped';
+  reason: 'exists';
   bytes: number;
 }
 
@@ -27,7 +35,13 @@ export interface FileFailure extends FileBase {
   error: OperationError;
 }
 
-export type FileResult = FileSuccess | FileFailure;
+export type FileResult = FileSuccess | FileSkipped | FileFailure;
+
+export interface PlannedFile {
+  format: ImageFormat;
+  path: string;
+  relativePath: string;
+}
 
 /**
  * Encodes the captured PNG into another format. PNG is returned untouched.
@@ -49,18 +63,16 @@ export async function encodeImage(
 export interface ExportOptions {
   url: string;
   viewport: string;
-  formats: ImageFormat[];
+  files: PlannedFile[];
   quality: Required<QualitySettings>;
   maxPixels: number;
-  outputDir: string;
-  /** Reserved file name without extension. */
-  stem: string;
+  existingFiles: ExistingFilesPolicy;
   signal?: AbortSignal;
 }
 
 /**
- * Derives every requested format from the single PNG capture and writes only the final files.
- * Each format succeeds or fails independently.
+ * Derives each planned format from the single PNG capture, one at a time (only one encoded
+ * buffer is alive at once), and commits it atomically. Formats succeed or fail independently.
  */
 export async function exportImage(
   image: CapturedImage,
@@ -68,22 +80,26 @@ export async function exportImage(
 ): Promise<FileResult[]> {
   const results: FileResult[] = [];
 
-  for (const format of options.formats) {
+  for (const file of options.files) {
     options.signal?.throwIfAborted();
-    const base: FileBase = { url: options.url, viewport: options.viewport, format };
+    const base: FileBase = { url: options.url, viewport: options.viewport, ...file };
     try {
-      const data = await encodeImage(image.buffer, format, options.quality, options.maxPixels);
+      const data = await encodeImage(image.buffer, file.format, options.quality, options.maxPixels);
       options.signal?.throwIfAborted();
-      const path = await resolveOutputFile(options.outputDir, `${options.stem}.${format}`);
-      await writeFile(path, data);
-      results.push({
-        ...base,
-        status: 'success',
-        path,
-        width: image.width,
-        height: image.height,
-        bytes: data.length,
-      });
+      const outcome = await commitFile(file.path, data, options.existingFiles);
+      if (outcome === 'written') {
+        results.push({
+          ...base,
+          status: 'success',
+          width: image.width,
+          height: image.height,
+          bytes: data.length,
+        });
+      } else if (options.existingFiles === 'skip') {
+        results.push({ ...base, status: 'skipped', reason: 'exists', bytes: 0 });
+      } else {
+        results.push({ ...base, status: 'failed', error: fileExistsError(file.relativePath) });
+      }
     } catch (error) {
       options.signal?.throwIfAborted();
       results.push({ ...base, status: 'failed', error: toOperationError(error, 'EXPORT_FAILED') });
@@ -91,4 +107,11 @@ export async function exportImage(
   }
 
   return results;
+}
+
+export function fileExistsError(relativePath: string): OperationError {
+  return {
+    code: 'FILE_EXISTS',
+    message: `File already exists: ${relativePath} (existingFiles: "error")`,
+  };
 }

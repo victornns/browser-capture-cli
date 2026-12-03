@@ -3,17 +3,8 @@ import { crawlFrom } from '../crawler/crawler.js';
 import type { PreparedRun, PreparedTarget } from './run.js';
 import type { CrawlReport } from './types.js';
 
-/**
- * Crawls the given targets sequentially and merges their results.
- * Pages are deduplicated across targets by final URL (first occurrence wins).
- */
-export async function crawlTargets(
-  targets: PreparedTarget[],
-  run: PreparedRun,
-  context: BrowserContext,
-  signal?: AbortSignal
-): Promise<CrawlReport> {
-  const report: CrawlReport = {
+export function emptyCrawlReport(): CrawlReport {
+  return {
     pages: [],
     errors: [],
     skipped: [],
@@ -31,7 +22,21 @@ export async function crawlTargets(
       duplicatesAcrossSeeds: 0,
     },
   };
-  const seen = new Set<string>();
+}
+
+/**
+ * Crawls the given targets sequentially and merges their results.
+ * Pages are deduplicated across targets by final URL (first occurrence wins).
+ * @param report filled progressively, so completed targets survive an abort.
+ */
+export async function crawlTargets(
+  targets: PreparedTarget[],
+  run: PreparedRun,
+  context: BrowserContext,
+  signal?: AbortSignal,
+  report: CrawlReport = emptyCrawlReport()
+): Promise<CrawlReport> {
+  const seen = new Set(report.pages.map((page) => page.url));
 
   for (const target of targets) {
     signal?.throwIfAborted();
@@ -58,6 +63,7 @@ export async function crawlTargets(
     report.skipped.push(...skipped);
     report.warnings.push(...warnings);
     report.seeds.push(summary);
+    report.stats.pages = report.pages.length;
 
     const totals = report.stats;
     totals.seeds++;

@@ -16,7 +16,7 @@ binaries used for WebP/AVIF.
 ## CLI
 
 ```bash
-# Screenshot one or more URLs (all four viewports, PNG, output: output/screenshots)
+# Screenshot one or more URLs (all four viewports, PNG, output: ./output)
 browser-capture capture https://example.com https://example.com/about
 
 # Viewports: presets and custom name=WIDTHxHEIGHT[@SCALE]; output directory
@@ -167,24 +167,26 @@ Per-URL problems never throw; they are reported in the result:
 
 ```ts
 interface CaptureResult {
-  ok: boolean;              // nothing rejected, no crawl error, every file written
-  outputDir: string;        // absolute
-  files: Array<             // one entry per URL × viewport × format
-    | { status: 'success'; url; viewport; format; path; width; height; bytes }
-    | { status: 'failed'; url; viewport; format; error: { code; message } }
+  ok: boolean;              // nothing rejected, no crawl error, run completed, every screenshot success/skipped
+  outputDir: string;        // absolute output root
+  files: Array<             // one entry per URL × viewport × format, in job order
+    | { status: 'success'; url; viewport; format; path; relativePath; width; height; bytes }
+    | { status: 'skipped'; url; viewport; format; path; relativePath; reason: 'exists'; bytes }
+    | { status: 'failed';  url; viewport; format; path; relativePath; error: { code; message } }
   >;
-  screenshots: Array<{      // one entry per URL × viewport
+  screenshots: Array<{      // one entry per URL × viewport, in job order (not completion order)
     ok: boolean;
-    status: 'success' | 'partial' | 'failed';
-    url; viewport; width?; height?;   // physical pixels of the capture
-    path?;                            // first written file (when ok)
-    error?;                           // when not ok
-    files; warnings; blockedRequests; durationMs;
+    status: 'success' | 'skipped' | 'partial' | 'failed' | 'cancelled';
+    url; finalUrl?; viewport; width?; height?;   // physical pixels of the capture
+    attempts;                                     // 0 when skipped, >1 after retries
+    path?; error?; files; warnings; blockedRequests; durationMs;
   }>;
   rejected: Array<{ input; error }>;  // invalid or blocked before navigation
   crawl?: CrawlReport;                // when crawling was enabled (see Crawling)
-  stats: { targets; pages; screenshots; succeeded; failed; partial; rejected;
-           files; filesWritten; filesFailed; warnings };
+  run: { id; stopReason: 'completed' | 'fail-fast' | 'max-run-duration'; warnings };
+  manifestPath?: string;              // absolute path of the run manifest
+  stats: { targets; pages; jobs; jobsDropped; screenshots; succeeded; skipped; failed; partial;
+           cancelled; rejected; files; filesWritten; filesSkipped; filesFailed; retries; warnings };
   startedAt: string;
   durationMs: number;
 }
@@ -192,19 +194,71 @@ interface CaptureResult {
 
 Only invalid options/config (`ConfigError`), missing input (`InputError`) and browser launch failures
 (`BrowserCaptureError` with code `BROWSER_LAUNCH_FAILED`) throw. An aborted `signal` rejects with an `AbortError`
-(navigation, readiness waits, auto-scroll and exports stop; files already written are kept).
+(navigation, readiness waits, auto-scroll, retries and exports stop; files already written are kept and the
+manifest records the partial run with status `aborted`).
 
 Other options: `browser` (reuse a Puppeteer `Browser`; it is never closed and an isolated context is used),
-`launch` (headless, executablePath, args), `signal` (`AbortSignal`), `onProgress` (progress events), `output`.
+`launch` (headless, executablePath, args), `signal` (`AbortSignal`), `onProgress` (progress events: `screenshot`,
+`retry`, `manifest`, `crawl:*`, `target:rejected`), and the run options below.
 
 Helpers: `loadConfig(file)`, `readUrlFile(file)`, `parseUrlList(text)`, `defineConfig(config)`, `VIEWPORTS`,
 `IMAGE_FORMATS`.
 
-### File names
+### Output layout
 
-`<path segments>-<viewport>.<format>` (e.g. `docs-intro-desktop.webp`); formats never overwrite each other. If two
-captures in the same run map to the same name (different hosts or query strings), the later one gets a numeric suffix
-(`-2`) and a `FILENAME_COLLISION` warning. A full naming/directory scheme is planned.
+```
+output/
+├── example.com/
+│   ├── index/                          https://example.com/
+│   │   ├── desktop-1440x900.png
+│   │   └── desktop-1440x900.webp
+│   ├── docs/intro/                     https://example.com/docs/intro
+│   │   ├── mobile-420x932.png
+│   │   ├── retina-800x600@2x.png       deviceScaleFactor 2
+│   │   ├── desktop-1440x900-viewport.png   fullPage: false
+│   │   └── desktop-1440x900-dark.png       colorScheme: 'dark'
+│   └── list~3f9a1c0b2e/                https://example.com/list?page=2
+├── http_localhost_3000/index/          http://localhost:3000/
+└── _manifests/20261202T010203456Z-a1b2c3.json
+```
+
+- `<host>`: hostname, `http_` prefix for plain HTTP, `_<port>` for non-default ports.
+- `<path>`: one directory per path segment, `index` for `/`; lowercase `[a-z0-9._-]`.
+- When a URL cannot be represented exactly (query string, trailing slash, uppercase or special characters,
+  reserved or over-long names), the last directory gets `~<hash>`: 10 hex characters of SHA-256 of the
+  normalized URL. `~` never appears otherwise, so every URL maps to its own directory, the same one in every run.
+- File names: `<viewport>-<width>x<height>[@<dpr>x][-viewport][-dark].<format>` (CSS viewport size).
+- Names are safe on macOS, Linux and Windows (no reserved characters or device names, case-insensitive
+  uniqueness, bounded length; keep the output root path short on Windows).
+
+**Existing files** (`existingFiles`): `skip` (default) keeps them and does not capture again when every requested
+format exists (missing formats are still produced); `overwrite` replaces them atomically; `error` reports
+`FILE_EXISTS`. Files are written to a temporary sibling and committed atomically (rename, or a hard link that
+never clobbers a file created meanwhile), so readers never see partial files.
+
+### Runs: concurrency, retries, limits, manifest
+
+| Option | Default | CLI | |
+| --- | --- | --- | --- |
+| `output` | `'output'` | `-o` | Output root |
+| `concurrency` | `2` | `--concurrency` | Screenshot jobs in parallel (one browser, one page per job); crawling stays sequential |
+| `retries` | `1` | `--retries` | Extra attempts for transient failures only (network resets/timeouts, browser target crashes) |
+| `retryDelay` | `1000` | `--retry-delay` | Initial backoff in ms, doubled per attempt, max. 30 s |
+| `existingFiles` | `'skip'` | `--existing` | `skip`, `overwrite` or `error` |
+| `manifest` | `true` | `--no-manifest` | Write `<output>/_manifests/<runId>.json` |
+| `failFast` | `false` | `--fail-fast` | Stop after the first failed screenshot; the rest is `cancelled` |
+| `maxJobs` | `1000` | `--max-jobs` | Maximum URL × viewport jobs per run (extra jobs are dropped with a `JOB_LIMIT` warning) |
+| `maxRunDuration` | `3600000` | `--max-run-duration` | Whole run, crawling included; remaining jobs are `cancelled` |
+
+These are run-level settings (global config or explicit options). Never retried: blocked URLs, invalid input,
+missing selectors, file conflicts, export errors, cancellations. Memory stays bounded: at most `concurrency`
+captures are in memory, and formats are encoded one at a time from that single capture.
+
+The **manifest** (never overwritten, written also for fail-fast, time-limited and aborted runs) contains the run id,
+status, timestamps and duration, effective non-sensitive settings (run and per target), requested and final URLs,
+viewports with DPR and capture mode, real dimensions, per-file formats, relative paths, bytes and status, warnings,
+errors, crawl summary and statistics. Values of sensitive query parameters (`token`, `key`, `password`, `session`,
+`signature`, …) are redacted; browser arguments, executable paths, headers and credentials are never written.
 
 ## Configuration
 
@@ -218,6 +272,8 @@ export default defineConfig({
   formats: ['png', 'webp'],
   quality: { webp: 85 },
   hideSelectors: ['.cookie-banner'],
+  concurrency: 4,
+  existingFiles: 'skip',
   crawl: { enabled: false, strategy: 'auto', maxPages: 50, excludedPaths: ['/admin/**'], crawlDelay: 500 },
   network: { allowPrivateNetwork: false },
   browser: { headless: true },

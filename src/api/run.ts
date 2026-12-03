@@ -3,6 +3,7 @@ import {
   parseConfig,
   parseRunOptions,
   parseUrlConfig,
+  RUN_SETTING_KEYS,
   TARGET_SETTING_KEYS,
 } from '../config/schema.js';
 import type {
@@ -61,9 +62,15 @@ export async function prepareRun(
   options: CaptureOptions
 ): Promise<PreparedRun> {
   const config = options.config === undefined ? undefined : parseConfig(options.config);
-  const picked: Record<string, unknown> = { output: options.output, launch: options.launch };
-  for (const key of TARGET_SETTING_KEYS) picked[key] = options[key];
-  const { output, launch, ...explicit } = parseRunOptions(picked);
+  const picked: Record<string, unknown> = { launch: options.launch };
+  for (const key of [...TARGET_SETTING_KEYS, ...RUN_SETTING_KEYS]) {
+    picked[key] = (options as Record<string, unknown>)[key];
+  }
+  const parsed = parseRunOptions(picked);
+  const runExplicit: Record<string, unknown> = { launch: parsed.launch };
+  const explicit: Record<string, unknown> = {};
+  for (const key of RUN_SETTING_KEYS) runExplicit[key] = parsed[key];
+  for (const key of TARGET_SETTING_KEYS) explicit[key] = parsed[key];
 
   const entries = toEntries(targets, config);
   if (entries.length === 0) {
@@ -112,7 +119,7 @@ export async function prepareRun(
   }
 
   return {
-    runSettings: resolveRunSettings(config, { output, launch }),
+    runSettings: resolveRunSettings(config, runExplicit),
     targets: prepared,
     rejected,
     guard,

@@ -13,7 +13,10 @@ export type {
   CrawlResult,
   CrawlTotals,
   ProgressEvent,
+  RunInfo,
   RunOptions,
+  RunStopReason,
+  RunWarning,
   Target,
   TargetRejection,
 } from './api/types.js';
@@ -24,6 +27,7 @@ export {
   DEFAULT_RUN_SETTINGS,
   DEFAULT_TARGET_SETTINGS,
   IMAGE_FORMATS,
+  MANIFEST_DIR,
   VIEWPORTS,
 } from './config/defaults.js';
 export type {
@@ -37,9 +41,11 @@ export type {
   CrawlStrategy,
   CustomViewport,
   DeviceViewport,
+  ExistingFilesPolicy,
   ImageFormat,
   NetworkSettings,
   QualitySettings,
+  RunSettings,
   TargetSettings,
   UrlConfig,
   Viewport,
@@ -65,9 +71,12 @@ export type {
 export type {
   ScreenshotFailure,
   ScreenshotOutcome,
+  ScreenshotSkipped,
   ScreenshotSuccess,
 } from './screenshot/screenshot.js';
-export type { FileFailure, FileResult, FileSuccess } from './screenshot/export.js';
+export type { FileFailure, FileResult, FileSkipped, FileSuccess } from './screenshot/export.js';
+export { captureBaseName, pageDirectory } from './screenshot/naming.js';
+export type { ManifestStatus, RunManifest } from './api/manifest.js';
 
 export { BrowserCaptureError, ConfigError, InputError } from './errors.js';
 export type {

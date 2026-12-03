@@ -10,6 +10,7 @@ import {
   type FileSuccess,
   type ScreenshotOutcome,
 } from '../../src/index.js';
+import { hostDir, listFiles } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
 
 const RED = [255, 0, 0];
@@ -150,13 +151,14 @@ describe('screenshot engine (real Chromium + local server)', () => {
           else expect(meta.format).toBe(file.format);
         }
       }
-      expect(fs.readdirSync(outputDir).sort()).toEqual([
-        'tall-desktop.avif',
-        'tall-desktop.png',
-        'tall-desktop.webp',
-        'tall-mobile.avif',
-        'tall-mobile.png',
-        'tall-mobile.webp',
+      const tall = `${hostDir(server.url('/'))}/tall`;
+      expect(listFiles(outputDir)).toEqual([
+        `${tall}/desktop-1440x900.avif`,
+        `${tall}/desktop-1440x900.png`,
+        `${tall}/desktop-1440x900.webp`,
+        `${tall}/mobile-420x932.avif`,
+        `${tall}/mobile-420x932.png`,
+        `${tall}/mobile-420x932.webp`,
       ]);
     });
 
@@ -183,7 +185,7 @@ describe('screenshot engine (real Chromium + local server)', () => {
         ['avif', 'failed'],
       ]);
       expect(result.stats).toMatchObject({ partial: 1, filesWritten: 1, filesFailed: 2 });
-      expect(fs.readdirSync(outputDir)).toEqual(['huge-narrow.png']);
+      expect(listFiles(outputDir)).toEqual([`${hostDir(server.url('/'))}/huge/narrow-200x400.png`]);
     });
   });
 
@@ -231,14 +233,20 @@ describe('screenshot engine (real Chromium + local server)', () => {
       expect(ua).not.toContain('HeadlessChrome');
     });
 
-    it('does not lose files when two URLs map to the same name', async () => {
+    it('keeps captures of different hosts, paths and modes apart', async () => {
       const result = await capture(
-        [server.url('/tall'), `http://localhost:${server.port}/tall`],
+        [server.url('/tall'), `http://localhost:${server.port}/tall`, server.url('/tall?x=1')],
         options({ fullPage: false })
       );
       expect(result.ok).toBe(true);
-      expect(fs.readdirSync(outputDir).sort()).toEqual(['tall-desktop-2.png', 'tall-desktop.png']);
-      expect(result.screenshots[1]?.warnings.map((w) => w.code)).toEqual(['FILENAME_COLLISION']);
+      const files = listFiles(outputDir);
+      expect(files).toHaveLength(3);
+      expect(files).toContain(`${hostDir(server.url('/'))}/tall/desktop-1440x900-viewport.png`);
+      expect(files).toContain(`http_localhost_${server.port}/tall/desktop-1440x900-viewport.png`);
+      expect(
+        files.some((f) => /\/tall~[0-9a-f]{10}\/desktop-1440x900-viewport\.png$/.test(f))
+      ).toBe(true);
+      expect(result.screenshots.every((s) => s.warnings.length === 0)).toBe(true);
     });
   });
 
@@ -293,7 +301,12 @@ describe('screenshot engine (real Chromium + local server)', () => {
 
       const cleaned = await capture(
         server.url('/banner'),
-        options({ autoScroll: false, hideSelectors: ['.banner'], removeSelectors: ['.remove-me'] })
+        options({
+          autoScroll: false,
+          hideSelectors: ['.banner'],
+          removeSelectors: ['.remove-me'],
+          existingFiles: 'overwrite',
+        })
       );
       const cleanedShot = cleaned.screenshots[0];
       expect(await pixel(successPaths(cleanedShot)[0]!, 10, 10)).toEqual(WHITE);
@@ -306,13 +319,20 @@ describe('screenshot engine (real Chromium + local server)', () => {
 
       const missing = await capture(
         server.url('/late'),
-        options({ waitForSelector: '#never', limits: { readyTimeout: 800 } })
+        options({
+          waitForSelector: '#never',
+          limits: { readyTimeout: 800 },
+          existingFiles: 'overwrite',
+        })
       );
       const shot = missing.screenshots[0];
       expect(shot?.status).toBe('failed');
       expect(shot?.ok === false && shot.error.code).toBe('SELECTOR_TIMEOUT');
       expect(shot?.files.every((f) => f.status === 'failed')).toBe(true);
-      expect(fs.readdirSync(outputDir)).toEqual(['late-desktop.png']); // only the first run
+      // Only the first run wrote a file; the failed capture left it untouched.
+      expect(listFiles(outputDir)).toEqual([
+        `${hostDir(server.url('/'))}/late/desktop-1440x900.png`,
+      ]);
     });
 
     it('emulates the color scheme (light by default)', async () => {
@@ -354,12 +374,17 @@ describe('screenshot engine (real Chromium + local server)', () => {
 
       expect(Date.now() - startedAt).toBeLessThan(5000);
       expect(browser.browserContexts()).toHaveLength(contextsBefore);
-      expect(fs.readdirSync(outputDir)).toEqual([]);
+      expect(listFiles(outputDir)).toEqual([]);
+      expect(listFiles(path.join(outputDir, '_manifests'))).toHaveLength(1);
     });
 
     it('writes no temporary or intermediate files', async () => {
       await capture(server.url('/tall'), options({ formats: ['webp', 'avif'] }));
-      expect(fs.readdirSync(outputDir).sort()).toEqual(['tall-desktop.avif', 'tall-desktop.webp']);
+      const tall = `${hostDir(server.url('/'))}/tall`;
+      expect(listFiles(outputDir)).toEqual([
+        `${tall}/desktop-1440x900.avif`,
+        `${tall}/desktop-1440x900.webp`,
+      ]);
     });
   });
 });

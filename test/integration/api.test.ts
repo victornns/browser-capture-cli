@@ -12,6 +12,7 @@ import {
   type ProgressEvent,
   type ScreenshotSuccess,
 } from '../../src/index.js';
+import { hostDir, listFiles } from '../helpers/files.js';
 import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
 
 const PRIVATE_NETWORK: CaptureOptions = { network: { allowPrivateNetwork: true } };
@@ -55,16 +56,26 @@ describe('public API (real Chromium + local server)', () => {
       expect(result.stats).toEqual({
         targets: 1,
         pages: 1,
+        jobs: 4,
+        jobsDropped: 0,
         screenshots: 4,
         succeeded: 4,
+        skipped: 0,
         failed: 0,
         partial: 0,
+        cancelled: 0,
         rejected: 0,
         files: 4,
         filesWritten: 4,
+        filesSkipped: 0,
         filesFailed: 0,
+        retries: 0,
         warnings: 0,
       });
+      expect(result.run).toMatchObject({ stopReason: 'completed', warnings: [] });
+      expect(result.manifestPath).toBe(
+        path.join(path.resolve(outputDir), '_manifests', `${result.run.id}.json`)
+      );
       expect(result.crawl).toBeUndefined();
 
       expect(result.screenshots.map((s) => [s.viewport, s.width, s.height])).toEqual([
@@ -81,7 +92,16 @@ describe('public API (real Chromium + local server)', () => {
         url: server.url('/'),
         viewport: 'desktop',
       });
-      expect(shot.path).toBe(path.join(path.resolve(outputDir), 'index-desktop.png'));
+      expect(shot.path).toBe(
+        path.join(
+          path.resolve(outputDir),
+          hostDir(server.url('/')),
+          'index',
+          'desktop-1440x900.png'
+        )
+      );
+      expect(shot.finalUrl).toBe(server.url('/'));
+      expect(shot.attempts).toBe(1);
       expect(shot.files).toEqual([
         expect.objectContaining({
           status: 'success',
@@ -116,11 +136,12 @@ describe('public API (real Chromium + local server)', () => {
         '/contact:mobile',
         '/contact:tablet',
       ]);
-      expect(fs.readdirSync(outputDir).sort()).toEqual([
-        'about-desktop.png',
-        'contact-mobile.png',
-        'contact-tablet.png',
-        'index-desktop.png',
+      const host = hostDir(server.url('/'));
+      expect(listFiles(outputDir)).toEqual([
+        `${host}/about/desktop-1440x900.png`,
+        `${host}/contact/mobile-420x932.png`,
+        `${host}/contact/tablet-768x1024.png`,
+        `${host}/index/desktop-1440x900.png`,
       ]);
     });
 
@@ -219,7 +240,7 @@ describe('public API (real Chromium + local server)', () => {
       });
       expect(
         events.map((e) => (e.type === 'screenshot' ? `${e.index}/${e.total}` : e.type))
-      ).toEqual(['1/2', '2/2']);
+      ).toEqual(['1/2', '2/2', 'manifest']);
     });
 
     it('throws InputError when there is nothing to capture', async () => {
@@ -252,7 +273,7 @@ describe('public API (real Chromium + local server)', () => {
         ['/about/team', 2],
       ]);
       expect(result.pages.every((p) => p.seed === server.url('/'))).toBe(true);
-      expect(fs.readdirSync(outputDir)).toEqual([]);
+      expect(listFiles(outputDir, { manifests: true })).toEqual([]);
     });
 
     it('honours maxDepth 0, excluded paths and deduplicates across targets', async () => {
@@ -315,6 +336,7 @@ describe('public API (real Chromium + local server)', () => {
         ...LOCAL,
         browser,
         output: outputDir,
+        concurrency: 1,
         signal: controller.signal,
         onProgress: (event) => {
           if (event.type === 'screenshot' && event.index === 1) controller.abort();
@@ -324,7 +346,21 @@ describe('public API (real Chromium + local server)', () => {
       await expect(run).rejects.toMatchObject({ name: 'AbortError' });
       expect(browser.connected).toBe(true);
       expect(browser.browserContexts()).toHaveLength(contextsBefore);
-      expect(fs.readdirSync(outputDir)).toEqual(['index-desktop.png']);
+      expect(listFiles(outputDir)).toEqual([
+        `${hostDir(server.url('/'))}/index/desktop-1440x900.png`,
+      ]);
+
+      // The partial run is still recorded.
+      const [manifestFile] = listFiles(path.join(outputDir, '_manifests'));
+      const manifest = JSON.parse(
+        fs.readFileSync(path.join(outputDir, '_manifests', manifestFile!), 'utf8')
+      );
+      expect(manifest.status).toBe('aborted');
+      expect(manifest.screenshots.map((s: { status: string }) => s.status)).toEqual([
+        'success',
+        'cancelled',
+        'cancelled',
+      ]);
     });
 
     it('rejects immediately when the signal is already aborted', async () => {

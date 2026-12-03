@@ -9,7 +9,9 @@ export type OperationErrorCode =
   | 'SELECTOR_TIMEOUT'
   | 'CAPTURE_FAILED'
   | 'EXPORT_FAILED'
-  | 'OUTPUT_PATH_REJECTED';
+  | 'OUTPUT_PATH_REJECTED'
+  | 'FILE_EXISTS'
+  | 'CANCELLED';
 
 /**
  * Recoverable conditions: the capture still succeeds, but may be incomplete or imperfect.
@@ -91,6 +93,8 @@ const OPERATION_CODES: ReadonlySet<string> = new Set<OperationErrorCode>([
   'CAPTURE_FAILED',
   'EXPORT_FAILED',
   'OUTPUT_PATH_REJECTED',
+  'FILE_EXISTS',
+  'CANCELLED',
 ]);
 
 export function toOperationError(error: unknown, fallback: OperationErrorCode): OperationError {

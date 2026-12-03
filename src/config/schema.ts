@@ -1,11 +1,12 @@
 import { KnownDevices } from 'puppeteer';
 import { z } from 'zod';
 import { ConfigError } from '../errors.js';
-import { IMAGE_FORMATS, VIEWPORT_BOUNDS, VIEWPORT_NAMES } from './defaults.js';
+import { IMAGE_FORMATS, RUN_LIMITS, VIEWPORT_BOUNDS, VIEWPORT_NAMES } from './defaults.js';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
   ImageFormat,
+  RunSettings,
   TargetSettings,
   UrlConfig,
   ViewportInput,
@@ -141,9 +142,29 @@ export const browserSettingsSchema = z.strictObject({
   args: z.array(z.string()).optional(),
 }) satisfies z.ZodType<BrowserSettings>;
 
+const runShape = {
+  output: z.string().min(1).optional(),
+  concurrency: z.number().int().min(1).max(RUN_LIMITS.maxConcurrency).optional(),
+  retries: z.number().int().min(0).max(RUN_LIMITS.maxRetries).optional(),
+  retryDelay: z.number().int().min(0).max(RUN_LIMITS.maxRetryDelay).optional(),
+  existingFiles: z.enum(['skip', 'overwrite', 'error']).optional(),
+  manifest: z.boolean().optional(),
+  failFast: z.boolean().optional(),
+  maxJobs: z.number().int().min(1).max(1_000_000).optional(),
+  maxRunDuration: z
+    .number()
+    .int()
+    .min(1000)
+    .max(7 * 24 * 60 * 60 * 1000)
+    .optional(),
+};
+
+/** Keys of {@link RunSettings}, used to pick execution-level options. */
+export const RUN_SETTING_KEYS = Object.keys(runShape) as Array<keyof RunSettings>;
+
 export const configSchema = z.strictObject({
   ...targetShape,
-  output: z.string().min(1).optional(),
+  ...runShape,
   browser: browserSettingsSchema.optional(),
   domains: z.record(z.string().min(1), targetSettingsSchema).optional(),
   urls: z.array(z.union([z.string().min(1), urlConfigSchema])).optional(),
@@ -152,7 +173,7 @@ export const configSchema = z.strictObject({
 /** Execution-level settings accepted by `capture()` / `crawl()` options. */
 export const runOptionsSchema = z.strictObject({
   ...targetShape,
-  output: z.string().min(1).optional(),
+  ...runShape,
   launch: browserSettingsSchema.optional(),
 });
 

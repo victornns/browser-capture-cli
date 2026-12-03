@@ -10,6 +10,7 @@ import {
   type CrawlScope,
   type CrawlSettings,
   type CrawlStrategy,
+  type ExistingFilesPolicy,
   crawl,
   InputError,
   IMAGE_FORMATS,
@@ -60,6 +61,14 @@ interface CaptureCliOptions extends CommonOptions {
   avifQuality?: number;
   fullPage?: boolean;
   crawl?: true;
+  concurrency?: number;
+  retries?: number;
+  retryDelay?: number;
+  existing?: ExistingFilesPolicy;
+  manifest?: boolean;
+  failFast?: true;
+  maxJobs?: number;
+  maxRunDuration?: number;
 }
 
 interface CrawlCliOptions extends CommonOptions {
@@ -190,6 +199,14 @@ async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO)
     quality,
     fullPage: options.fullPage,
     crawl: crawlSettings,
+    concurrency: options.concurrency,
+    retries: options.retries,
+    retryDelay: options.retryDelay,
+    existingFiles: options.existing,
+    manifest: options.manifest,
+    failFast: options.failFast,
+    maxJobs: options.maxJobs,
+    maxRunDuration: options.maxRunDuration,
     network,
     signal: io.signal,
     onProgress: reporter.onProgress,
@@ -303,6 +320,35 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
       .option('--full-page', 'capture the full scrollable page (default)')
       .option('--no-full-page', 'capture only the viewport')
       .option('--crawl', 'crawl each URL and capture the discovered pages')
+      .option(
+        '--concurrency <n>',
+        'screenshots captured in parallel (default: 2)',
+        parseNonNegativeInt
+      )
+      .option(
+        '--retries <n>',
+        'extra attempts for transient failures (default: 1)',
+        parseNonNegativeInt
+      )
+      .option('--retry-delay <ms>', 'initial retry backoff (default: 1000)', parseNonNegativeInt)
+      .option(
+        '--existing <policy>',
+        'existing files: skip, overwrite or error (default: skip)',
+        parseChoice(['skip', 'overwrite', 'error'] as const)
+      )
+      .option('--manifest', 'write a run manifest (default)')
+      .option('--no-manifest', 'do not write a run manifest')
+      .option('--fail-fast', 'stop after the first failed screenshot')
+      .option(
+        '--max-jobs <n>',
+        'maximum screenshot jobs per run (default: 1000)',
+        parseNonNegativeInt
+      )
+      .option(
+        '--max-run-duration <ms>',
+        'maximum run duration (default: 3600000)',
+        parseNonNegativeInt
+      )
   ).action(async (urls: string[], options: CaptureCliOptions) => {
     setExitCode(await runCapture(urls, options, io));
   });

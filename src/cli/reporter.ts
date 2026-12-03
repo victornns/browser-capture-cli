@@ -21,6 +21,14 @@ export function createReporter(write: (text: string) => void) {
         case 'crawl:error':
           write(`[crawl] FAILED ${event.failure.url}: ${event.failure.error.message}\n`);
           break;
+        case 'retry':
+          write(
+            `    retry ${event.url} (${event.viewport}) in ${event.delayMs}ms after: ${event.error.message}\n`
+          );
+          break;
+        case 'manifest':
+          write(`Manifest: ${event.path}\n`);
+          break;
         case 'crawl:warning':
           write(`[crawl] warning ${event.warning.code}: ${event.warning.message}\n`);
           break;
@@ -45,6 +53,7 @@ export function createReporter(write: (text: string) => void) {
           const written = result.files
             .filter((file) => file.status === 'success')
             .map((file) => file.format);
+          const kept = result.files.filter((file) => file.status === 'skipped').length;
           const size = result.width !== undefined ? ` ${result.width}×${result.height}` : '';
           const status = result.ok
             ? ''
@@ -52,7 +61,10 @@ export function createReporter(write: (text: string) => void) {
           write(
             `[${index}/${total}] (${percent}%) ${result.url} (${result.viewport})${size}` +
               (written.length ? ` [${written.join(', ')}]` : '') +
-              `${status}\n`
+              (kept ? ` (${kept} existing file(s) kept)` : '') +
+              (result.attempts > 1 ? ` after ${result.attempts} attempts` : '') +
+              (result.status === 'skipped' ? ' SKIPPED: already captured' : status) +
+              '\n'
           );
           for (const warning of result.warnings) {
             write(`    warning ${warning.code}: ${warning.message}\n`);
@@ -67,12 +79,19 @@ export function createReporter(write: (text: string) => void) {
       write(
         `\nScreenshots: ${stats.succeeded}/${stats.screenshots} succeeded` +
           (stats.partial ? ` (${stats.partial} partial)` : '') +
+          (stats.skipped ? `, ${stats.skipped} skipped` : '') +
+          (stats.cancelled ? `, ${stats.cancelled} cancelled` : '') +
           `, files: ${stats.filesWritten}/${stats.files} written` +
+          (stats.filesSkipped ? ` (${stats.filesSkipped} kept)` : '') +
+          (stats.retries ? `, ${stats.retries} retr${stats.retries === 1 ? 'y' : 'ies'}` : '') +
+          (result.run.stopReason !== 'completed' ? `, stopped: ${result.run.stopReason}` : '') +
           (stats.warnings ? `, ${stats.warnings} with warnings` : '') +
           (stats.rejected ? `, ${stats.rejected} URL(s) rejected` : '') +
           (result.crawl?.errors.length ? `, ${result.crawl.errors.length} crawl error(s)` : '') +
           ` in ${seconds(result.durationMs)}\nOutput: ${result.outputDir}\n`
       );
+      for (const warning of result.run.warnings)
+        write(`warning ${warning.code}: ${warning.message}\n`);
     },
 
     crawlSummary(result: CrawlResult, destination?: string): void {

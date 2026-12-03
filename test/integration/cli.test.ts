@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../src/cli/program.js';
+import { hostDir, listFiles } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
 
 const execFileAsync = promisify(execFile);
@@ -132,12 +133,43 @@ describe('CLI', () => {
       ]);
       expect(code).toBe(0);
       expect(stderr).toContain('Screenshots: 4/4 succeeded');
-      expect(fs.readdirSync(dir).sort()).toEqual([
-        'about-desktop.png',
-        'about-mobile.png',
-        'index-desktop.png',
-        'index-mobile.png',
+      expect(stderr).toMatch(/Manifest: .*_manifests/);
+      const host = hostDir(server.url('/'));
+      expect(listFiles(dir)).toEqual([
+        `${host}/about/desktop-1440x900.png`,
+        `${host}/about/mobile-420x932.png`,
+        `${host}/index/desktop-1440x900.png`,
+        `${host}/index/mobile-420x932.png`,
       ]);
+    });
+
+    it('skips existing files by default and honours --existing and --no-manifest', async () => {
+      const args = [
+        'capture',
+        server.url('/about'),
+        '-v',
+        'mobile',
+        '-o',
+        dir,
+        '--allow-private-network',
+      ];
+      expect((await run(args)).code).toBe(0);
+
+      const second = await run(args);
+      expect(second.code).toBe(0);
+      expect(second.stderr).toContain('SKIPPED: already captured');
+      expect(second.stderr).toContain('1 skipped');
+
+      const conflict = await run([...args, '--existing', 'error', '--no-manifest']);
+      expect(conflict.code).toBe(1);
+      expect(conflict.stderr).toContain('File already exists');
+
+      const overwrite = await run([...args, '--existing', 'overwrite', '--concurrency', '1']);
+      expect(overwrite.code).toBe(0);
+      expect(overwrite.stderr).toContain('files: 1/1 written');
+
+      // Three manifests: the --no-manifest run wrote none.
+      expect(listFiles(path.join(dir, '_manifests'))).toHaveLength(3);
     });
 
     it('combines --input with --config (domains, output) and supports --crawl', async () => {
@@ -156,10 +188,11 @@ describe('CLI', () => {
 
       const { code } = await run(['capture', '--input', input, '--config', config, '--crawl']);
       expect(code).toBe(0);
-      expect(fs.readdirSync(output).sort()).toEqual([
-        'about-tablet.png',
-        'contact-tablet.png',
-        'index-tablet.png',
+      const host = hostDir(server.url('/'));
+      expect(listFiles(output)).toEqual([
+        `${host}/about/tablet-768x1024.png`,
+        `${host}/contact/tablet-768x1024.png`,
+        `${host}/index/tablet-768x1024.png`,
       ]);
     });
 
@@ -176,16 +209,12 @@ describe('CLI', () => {
       const { code } = await run(['capture', '-c', config]);
       expect(code).toBe(0);
       // Default viewports: all four presets.
-      expect(
-        fs
-          .readdirSync(dir)
-          .filter((f) => f.endsWith('.png'))
-          .sort()
-      ).toEqual([
-        'contact-desktop.png',
-        'contact-mobile.png',
-        'contact-tablet.png',
-        'contact-wide.png',
+      const host = hostDir(server.url('/'));
+      expect(listFiles(dir).filter((f) => f.endsWith('.png'))).toEqual([
+        `${host}/contact/desktop-1440x900.png`,
+        `${host}/contact/mobile-420x932.png`,
+        `${host}/contact/tablet-768x1024.png`,
+        `${host}/contact/wide-1920x1080.png`,
       ]);
     });
 
@@ -208,17 +237,20 @@ describe('CLI', () => {
       ]);
       expect(code).toBe(0);
       expect(stderr).toContain('files: 6/6 written');
-      expect(fs.readdirSync(dir).sort()).toEqual([
-        'index-desktop.avif',
-        'index-desktop.png',
-        'index-desktop.webp',
-        'index-og.avif',
-        'index-og.png',
-        'index-og.webp',
+      const index = `${hostDir(server.url('/'))}/index`;
+      expect(listFiles(dir)).toEqual([
+        `${index}/desktop-1440x900-viewport.avif`,
+        `${index}/desktop-1440x900-viewport.png`,
+        `${index}/desktop-1440x900-viewport.webp`,
+        `${index}/og-1200x630@2x-viewport.avif`,
+        `${index}/og-1200x630@2x-viewport.png`,
+        `${index}/og-1200x630@2x-viewport.webp`,
       ]);
-      const og = await sharp(path.join(dir, 'index-og.webp')).metadata();
+      const og = await sharp(path.join(dir, index, 'og-1200x630@2x-viewport.webp')).metadata();
       expect([og.width, og.height]).toEqual([2400, 1260]);
-      const desktop = await sharp(path.join(dir, 'index-desktop.avif')).metadata();
+      const desktop = await sharp(
+        path.join(dir, index, 'desktop-1440x900-viewport.avif')
+      ).metadata();
       expect([desktop.width, desktop.height]).toEqual([1440, 900]);
     });
 
@@ -229,6 +261,10 @@ describe('CLI', () => {
       [['--viewports', 'a=800x600,A=900x600'], 'duplicate viewport names'],
       [['--viewports', 'big=7680x4000@4'], 'viewport above the resource limits'],
       [['--webp-quality', '0'], 'quality out of range'],
+      [['--existing', 'replace'], 'unknown existing-files policy'],
+      [['--concurrency', '0'], 'zero concurrency (API validation)'],
+      [['--concurrency', '99'], 'concurrency above the limit (API validation)'],
+      [['--retries', '9'], 'too many retries (API validation)'],
     ])('exits 2 for invalid capture flags: %j (%s)', async (flags) => {
       // Rejected during argument parsing or option validation, before any network access.
       const { code } = await run(['capture', 'https://example.com/', ...flags]);
@@ -333,7 +369,11 @@ describe('CLI', () => {
       ]);
       expect(code).toBe(0);
       expect(stderr).toContain('stop: max-pages');
-      expect(fs.readdirSync(dir).sort()).toEqual(['about-mobile.png', 'index-mobile.png']);
+      const host = hostDir(server.url('/'));
+      expect(listFiles(dir)).toEqual([
+        `${host}/about/mobile-420x932.png`,
+        `${host}/index/mobile-420x932.png`,
+      ]);
     });
   });
 

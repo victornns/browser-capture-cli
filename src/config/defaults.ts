@@ -86,13 +86,32 @@ export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreez
 });
 
 export const DEFAULT_RUN_SETTINGS: Readonly<ResolvedRunSettings> = deepFreeze({
-  output: 'output/screenshots',
+  output: 'output',
+  concurrency: 2,
+  retries: 1,
+  retryDelay: 1000,
+  existingFiles: 'skip',
+  manifest: true,
+  failFast: false,
+  maxJobs: 1000,
+  maxRunDuration: 3_600_000,
   browser: {
     headless: true,
     executablePath: undefined,
     args: ['--disable-dev-shm-usage'],
   },
 });
+
+/** Bounds for run settings. */
+export const RUN_LIMITS = Object.freeze({
+  maxConcurrency: 16,
+  maxRetries: 5,
+  maxRetryDelay: 30_000,
+  retryBackoffFactor: 2,
+});
+
+/** Manifests directory inside the output root (never produced by host directory names). */
+export const MANIFEST_DIR = '_manifests';
 
 /** AVIF chroma subsampling (full chroma resolution keeps text and UI edges sharp). */
 export const AVIF_CHROMA_SUBSAMPLING = '4:4:4';

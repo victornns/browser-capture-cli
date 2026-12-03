@@ -76,14 +76,20 @@ describe('exportImage', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const options = (formats: Array<'png' | 'webp' | 'avif'>) => ({
+  const options = (
+    formats: Array<'png' | 'webp' | 'avif'>,
+    existingFiles: 'skip' | 'overwrite' | 'error' = 'skip'
+  ) => ({
     url: 'https://example.com/',
     viewport: 'desktop',
-    formats,
+    files: formats.map((format) => ({
+      format,
+      relativePath: `index-desktop.${format}`,
+      path: path.join(dir, `index-desktop.${format}`),
+    })),
     quality: QUALITY,
     maxPixels: MAX_PIXELS,
-    outputDir: dir,
-    stem: 'index-desktop',
+    existingFiles,
   });
 
   it('writes one file per format from the same capture, without intermediate files', async () => {
@@ -132,9 +138,24 @@ describe('exportImage', () => {
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
-  it('refuses to write through symbolic links', async () => {
+  it('applies the existing-file policy at commit time', async () => {
+    fs.writeFileSync(path.join(dir, 'index-desktop.png'), 'existing');
+    const image = await pngImage(50, 50);
+
+    const [skipped] = await exportImage(image, options(['png'], 'skip'));
+    expect(skipped).toMatchObject({ status: 'skipped', reason: 'exists' });
+    const [conflict] = await exportImage(image, options(['png'], 'error'));
+    expect(conflict?.status === 'failed' && conflict.error.code).toBe('FILE_EXISTS');
+    expect(fs.readFileSync(path.join(dir, 'index-desktop.png'), 'utf8')).toBe('existing');
+
+    const [written] = await exportImage(image, options(['png'], 'overwrite'));
+    expect(written?.status).toBe('success');
+    expect(fs.readFileSync(path.join(dir, 'index-desktop.png')).equals(image.buffer)).toBe(true);
+  });
+
+  it('refuses to replace symbolic links', async () => {
     fs.symlinkSync(path.join(os.tmpdir(), 'bc-elsewhere.png'), path.join(dir, 'index-desktop.png'));
-    const [file] = await exportImage(await pngImage(50, 50), options(['png']));
+    const [file] = await exportImage(await pngImage(50, 50), options(['png'], 'overwrite'));
     expect(file?.status === 'failed' && file.error.code).toBe('OUTPUT_PATH_REJECTED');
   });
 });

@@ -2,6 +2,7 @@ import type { Browser } from 'puppeteer';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
+  RunSettings,
   TargetSettings,
   UrlConfig,
 } from '../config/types.js';
@@ -26,7 +27,25 @@ export type ProgressEvent =
   | { type: 'crawl:error'; failure: CrawlFailure }
   | { type: 'crawl:warning'; warning: CrawlWarning }
   | { type: 'crawl:done'; summary: SeedCrawlSummary }
-  | { type: 'screenshot'; result: ScreenshotOutcome; index: number; total: number };
+  | {
+      type: 'screenshot';
+      result: ScreenshotOutcome;
+      /** Completed screenshots so far (1-based), for progress display. */
+      index: number;
+      total: number;
+      /** Position of this job in `CaptureResult.screenshots`. */
+      jobIndex: number;
+    }
+  | {
+      type: 'retry';
+      url: string;
+      viewport: string;
+      /** The attempt that failed (1-based). */
+      attempt: number;
+      delayMs: number;
+      error: OperationError;
+    }
+  | { type: 'manifest'; path: string };
 
 /**
  * Explicit execution options (highest precedence). Target-level keys override
@@ -44,10 +63,8 @@ export interface RunOptions extends TargetSettings {
   onProgress?: (event: ProgressEvent) => void;
 }
 
-export interface CaptureOptions extends RunOptions {
-  /** Output directory; overrides `config.output`. Default: `output/screenshots`. */
-  output?: string;
-}
+/** Run-level keys (`output`, `concurrency`, `retries`, …) override `config`. */
+export interface CaptureOptions extends RunOptions, RunSettings {}
 
 export type CrawlOptions = RunOptions;
 
@@ -96,36 +113,72 @@ export interface CrawlResult extends CrawlReport {
 export interface CaptureStats {
   /** Accepted target URLs. */
   targets: number;
-  /** Distinct pages captured (targets, or discovered pages when crawling). */
+  /** Distinct pages to capture (targets, or discovered pages when crawling). */
   pages: number;
-  /** URL × viewport captures. */
+  /** Screenshot jobs (URL × viewport) run or cancelled. */
+  jobs: number;
+  /** Jobs not created because of `maxJobs`. */
+  jobsDropped: number;
+  /** Entries in `screenshots` (= `jobs`). */
   screenshots: number;
-  /** Captures with every format exported. */
+  /** Captured, every file written (or already present with `skip`). */
   succeeded: number;
-  /** Captures that failed or exported only some formats (`partial`). */
+  /** Not captured because every file already existed (`existingFiles: 'skip'`). */
+  skipped: number;
+  /** Not ok: `partial`, `failed` or `cancelled`. */
   failed: number;
-  /** Captures that exported some, but not all, formats. */
   partial: number;
+  cancelled: number;
   rejected: number;
-  /** Files requested (captures × formats). */
+  /** Files requested (jobs × formats). */
   files: number;
   filesWritten: number;
+  filesSkipped: number;
   filesFailed: number;
-  /** Captures with at least one warning. */
+  /** Retry attempts made for transient failures. */
+  retries: number;
+  /** Screenshots with at least one warning. */
   warnings: number;
 }
 
+/**
+ * - `completed`: every job ran.
+ * - `fail-fast`: stopped after a failure (`failFast: true`); remaining jobs are `cancelled`.
+ * - `max-run-duration`: `maxRunDuration` elapsed; remaining jobs are `cancelled`.
+ * (A user abort rejects with an AbortError; the manifest still records the partial run.)
+ */
+export type RunStopReason = 'completed' | 'fail-fast' | 'max-run-duration';
+
+export interface RunWarning {
+  code: 'JOB_LIMIT' | 'MANIFEST_FAILED';
+  message: string;
+}
+
+export interface RunInfo {
+  /** Unique, sortable run identifier (also the manifest file name). */
+  id: string;
+  stopReason: RunStopReason;
+  warnings: RunWarning[];
+}
+
 export interface CaptureResult {
-  /** `true` when nothing was rejected, no crawl page failed and every file was written. */
+  /**
+   * `true` when nothing was rejected, no crawl page failed, the run completed and every
+   * screenshot is `success` or `skipped`.
+   */
   ok: boolean;
-  /** Absolute output directory. */
+  /** Absolute output root. */
   outputDir: string;
+  /** One entry per job, in deterministic job order (not completion order). */
   screenshots: ScreenshotOutcome[];
-  /** Every requested file (URL × viewport × format), in order. */
+  /** Every requested file (job × format), in the same order. */
   files: FileResult[];
   rejected: TargetRejection[];
   /** Present when crawling was enabled for at least one target. */
   crawl?: CrawlReport;
+  run: RunInfo;
+  /** Absolute path of the run manifest (when written). */
+  manifestPath?: string;
   stats: CaptureStats;
   startedAt: string;
   durationMs: number;

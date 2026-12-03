@@ -66,15 +66,25 @@ export async function withSession<T>(
   }
 }
 
-/** Opens a page and always closes it. */
+/**
+ * Opens a page and always closes it. When `signal` aborts, the page is closed immediately,
+ * interrupting in-flight operations (e.g. a pending navigation) of this page only.
+ */
 export async function withPage<T>(
   context: BrowserContext,
-  fn: (page: Page) => Promise<T>
+  fn: (page: Page) => Promise<T>,
+  signal?: AbortSignal
 ): Promise<T> {
+  signal?.throwIfAborted();
   const page = await context.newPage();
+  const onAbort = () => {
+    void page.close().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
     return await fn(page);
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     await page.close().catch(() => undefined);
   }
 }

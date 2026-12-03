@@ -7,6 +7,8 @@ export interface RouteResponse {
   body?: string | Buffer;
   /** Delay before responding, in milliseconds. */
   delay?: number;
+  /** Drop the connection without a response (simulates a transient network failure). */
+  destroy?: boolean;
 }
 
 export type Route = string | RouteResponse | ((origin: string) => RouteResponse);
@@ -19,6 +21,9 @@ export interface TestServer {
   /** Request paths received, in order (`host + path` is in `requests`). */
   hits: string[];
   requests: Array<{ host: string; path: string; userAgent: string }>;
+  /** Highest number of simultaneous requests for HTML documents seen so far. */
+  maxInFlight: number;
+  resetStats(): void;
   close(): Promise<void>;
 }
 
@@ -31,6 +36,8 @@ export async function startServer(routes: Record<string, Route>): Promise<TestSe
   const hits: string[] = [];
   const requests: Array<{ host: string; path: string; userAgent: string }> = [];
   let origin = '';
+  let inFlight = 0;
+  const stats = { maxInFlight: 0 };
 
   const server = http.createServer((req, res) => {
     const path = req.url ?? '/';
@@ -53,6 +60,16 @@ export async function startServer(routes: Record<string, Route>): Promise<TestSe
         : typeof route === 'function'
           ? route(origin)
           : route;
+    const isDocument = !/\.\w+$/.test(path.split('?')[0]!) && path !== '/favicon.ico';
+    if (isDocument) {
+      inFlight++;
+      stats.maxInFlight = Math.max(stats.maxInFlight, inFlight);
+      res.on('close', () => inFlight--);
+    }
+    if (response.destroy) {
+      req.socket.destroy();
+      return;
+    }
     const respond = () => {
       if (res.destroyed) return;
       res.writeHead(response.status ?? 200, {
@@ -75,6 +92,14 @@ export async function startServer(routes: Record<string, Route>): Promise<TestSe
     url: (path = '/') => `${origin}${path}`,
     hits,
     requests,
+    get maxInFlight() {
+      return stats.maxInFlight;
+    },
+    resetStats() {
+      hits.length = 0;
+      requests.length = 0;
+      stats.maxInFlight = 0;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

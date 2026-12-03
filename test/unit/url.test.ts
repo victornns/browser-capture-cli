@@ -8,11 +8,6 @@ import {
   normalizeUrl,
   passesPathFilters,
 } from '../../src/crawler/url.js';
-import {
-  FilenameRegistry,
-  getFilenameFromUrl,
-  screenshotStem,
-} from '../../src/screenshot/filename.js';
 
 describe('normalizeUrl', () => {
   it('removes the fragment', () => {
@@ -153,71 +148,5 @@ describe('content checks', () => {
     expect(isHtmlContentType('application/xhtml+xml')).toBe(true);
     expect(isHtmlContentType('application/json')).toBe(false);
     expect(isHtmlContentType('')).toBe(false);
-  });
-});
-
-describe('getFilenameFromUrl', () => {
-  it('uses "index" for the root path', () => {
-    expect(getFilenameFromUrl('https://example.com/', '.png')).toBe('index.png');
-  });
-
-  it('replaces slashes with dashes', () => {
-    expect(getFilenameFromUrl('https://example.com/docs/getting-started', '.png')).toBe(
-      'docs-getting-started.png'
-    );
-  });
-
-  it('does not duplicate an extension already present', () => {
-    expect(getFilenameFromUrl('https://example.com/logo.png', '.png')).toBe('logo.png');
-  });
-
-  it('works without an extension', () => {
-    expect(getFilenameFromUrl('https://example.com/about')).toBe('about');
-  });
-
-  it('falls back to "unknown" for invalid URLs', () => {
-    expect(getFilenameFromUrl('nope', '.png')).toBe('unknown.png');
-  });
-
-  it('ignores a trailing slash (same name as before URL normalization kept it)', () => {
-    expect(getFilenameFromUrl('https://example.com/about/', '.png')).toBe('about.png');
-  });
-});
-
-describe('screenshotStem', () => {
-  it('appends the viewport to the path-based name (no extension)', () => {
-    expect(screenshotStem('https://example.com/', 'desktop')).toBe('index-desktop');
-    expect(screenshotStem('https://example.com/docs/intro', 'mobile')).toBe('docs-intro-mobile');
-  });
-
-  it('keeps the previous naming for paths ending in .png', () => {
-    expect(screenshotStem('https://example.com/logo.png', 'desktop')).toBe('logo-desktop');
-  });
-
-  it('only strips the final extension', () => {
-    expect(screenshotStem('https://example.com/a.png/b', 'desktop')).toBe('a.png-b-desktop');
-  });
-});
-
-describe('FilenameRegistry', () => {
-  it('returns the stem unchanged the first time', () => {
-    expect(new FilenameRegistry().reserve('index-desktop')).toEqual({
-      stem: 'index-desktop',
-      collided: false,
-    });
-  });
-
-  it('adds numeric suffixes on collisions, case-insensitively', () => {
-    const registry = new FilenameRegistry();
-    registry.reserve('index-desktop');
-    expect(registry.reserve('index-desktop')).toEqual({ stem: 'index-desktop-2', collided: true });
-    expect(registry.reserve('INDEX-desktop')).toEqual({ stem: 'INDEX-desktop-3', collided: true });
-  });
-
-  it('never hands out a stem that was reserved through a suffix', () => {
-    const registry = new FilenameRegistry();
-    registry.reserve('a');
-    registry.reserve('a'); // -> a-2
-    expect(registry.reserve('a-2')).toEqual({ stem: 'a-2-2', collided: true });
   });
 });

@@ -186,9 +186,34 @@ export interface BrowserSettings {
   args?: string[];
 }
 
-export interface BrowserCaptureConfig extends TargetSettings {
-  /** Screenshot output directory, resolved against the current working directory. */
+/** What to do when an output file already exists. */
+export type ExistingFilesPolicy = 'skip' | 'overwrite' | 'error';
+
+/**
+ * Execution-wide settings (global config or explicit options; not per domain/URL).
+ */
+export interface RunSettings {
+  /** Output root, resolved against the current working directory. Default: `'output'`. */
   output?: string;
+  /** Screenshot jobs (URL × viewport) processed in parallel. Default: `2`. */
+  concurrency?: number;
+  /** Additional attempts for transient failures (network errors, timeouts, crashes). Default: `1`. */
+  retries?: number;
+  /** Initial retry backoff in milliseconds, doubled per attempt (max. 30 s). Default: `1000`. */
+  retryDelay?: number;
+  /** Default: `'skip'` (existing files are kept and reported as skipped). */
+  existingFiles?: ExistingFilesPolicy;
+  /** Write a JSON manifest for each run under `<output>/_manifests/`. Default: `true`. */
+  manifest?: boolean;
+  /** Stop the run after the first failed screenshot. Default: `false`. */
+  failFast?: boolean;
+  /** Maximum screenshot jobs per run; extra jobs are not run. Default: `1000`. */
+  maxJobs?: number;
+  /** Maximum run duration in milliseconds (crawling included). Default: `3600000`. */
+  maxRunDuration?: number;
+}
+
+export interface BrowserCaptureConfig extends TargetSettings, RunSettings {
   browser?: BrowserSettings;
   /** Settings per hostname (exact, case-insensitive match), e.g. `{ 'example.com': { ... } }`. */
   domains?: Record<string, TargetSettings>;
@@ -244,7 +269,6 @@ export interface ResolvedBrowserSettings {
   args: string[];
 }
 
-export interface ResolvedRunSettings {
-  output: string;
+export interface ResolvedRunSettings extends Required<RunSettings> {
   browser: ResolvedBrowserSettings;
 }

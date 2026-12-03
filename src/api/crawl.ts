@@ -1,5 +1,5 @@
 import { withSession } from '../browser/session.js';
-import { crawlTargets } from './crawl-report.js';
+import { crawlTargets, emptyCrawlReport } from './crawl-report.js';
 import { prepareRun } from './run.js';
 import type { CrawlOptions, CrawlReport, CrawlResult, Target } from './types.js';
 
@@ -23,24 +23,7 @@ export async function crawl(
     );
   }
 
-  report ??= {
-    pages: [],
-    errors: [],
-    skipped: [],
-    warnings: [],
-    seeds: [],
-    stats: {
-      seeds: 0,
-      pages: 0,
-      errors: 0,
-      navigations: 0,
-      discovered: 0,
-      queued: 0,
-      sitemapUrls: 0,
-      skipped: {},
-      duplicatesAcrossSeeds: 0,
-    },
-  };
+  report ??= emptyCrawlReport();
 
   return {
     ok: run.rejected.length === 0 && report.errors.length === 0,

@@ -7,7 +7,7 @@ import { launchBrowser } from '../../src/browser/session.js';
 import { DEFAULT_RUN_SETTINGS, VIEWPORTS } from '../../src/config/defaults.js';
 import { resolveTargetSettings } from '../../src/config/resolve.js';
 import { crawlFrom } from '../../src/crawler/crawler.js';
-import { FilenameRegistry } from '../../src/screenshot/filename.js';
+import { OutputRegistry } from '../../src/screenshot/naming.js';
 import { takeScreenshot } from '../../src/screenshot/screenshot.js';
 import { createNetworkGuard } from '../../src/security/network.js';
 import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
@@ -69,12 +69,20 @@ describe('Chromium smoke test', () => {
       settings,
       guard,
       outputDir,
-      registry: new FilenameRegistry(),
+      plan: new OutputRegistry().plan(
+        server.url('/'),
+        { viewport: VIEWPORTS.desktop, fullPage: true, colorScheme: 'light' },
+        ['png']
+      ),
+      existingFiles: 'skip',
     });
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(path.basename(result.path)).toBe('index-desktop.png');
+    expect(path.relative(outputDir, result.path).split(path.sep).slice(1)).toEqual([
+      'index',
+      'desktop-1440x900.png',
+    ]);
     expect(server.hits).toContain('/');
     expect(pngSize(fs.readFileSync(result.path))).toEqual({
       width: VIEWPORTS.desktop.width,

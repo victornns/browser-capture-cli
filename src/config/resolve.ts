@@ -1,12 +1,13 @@
 import { normalizeUrl } from '../crawler/url.js';
 import { DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from './defaults.js';
-import { TARGET_SETTING_KEYS } from './schema.js';
+import { RUN_SETTING_KEYS, TARGET_SETTING_KEYS } from './schema.js';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
   MergedTargetSettings,
   ResolvedRunSettings,
   ResolvedTargetSettings,
+  RunSettings,
   TargetSettings,
 } from './types.js';
 import { resolveViewports } from './viewports.js';
@@ -146,11 +147,16 @@ export function resolveTargetSettings(
  */
 export function resolveRunSettings(
   config?: BrowserCaptureConfig,
-  explicit?: { output?: string; launch?: BrowserSettings }
+  explicit?: RunSettings & { launch?: BrowserSettings }
 ): ResolvedRunSettings {
+  const pick = (source?: RunSettings) => {
+    const layer: Record<string, unknown> = {};
+    for (const key of RUN_SETTING_KEYS) layer[key] = source?.[key];
+    return layer as Partial<RunSettings>;
+  };
   return mergeSettings<ResolvedRunSettings>(
     DEFAULT_RUN_SETTINGS,
-    { output: config?.output, browser: config?.browser },
-    { output: explicit?.output, browser: explicit?.launch }
+    { ...pick(config), browser: config?.browser },
+    { ...pick(explicit), browser: explicit?.launch }
   );
 }

@@ -4,7 +4,12 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserCaptureError } from '../../src/errors.js';
 import { createNetworkGuard, isPrivateAddress } from '../../src/security/network.js';
-import { resolveOutputFile } from '../../src/security/output.js';
+import {
+  commitFile,
+  ensureOutputDirectory,
+  existingFileSize,
+  resolveOutputPath,
+} from '../../src/security/output.js';
 import { validateTargetUrl } from '../../src/security/url.js';
 
 const BLOCK = { allowPrivateNetwork: false };
@@ -149,7 +154,7 @@ describe('createNetworkGuard', () => {
   });
 });
 
-describe('resolveOutputFile', () => {
+describe('output confinement and safe writes', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -160,26 +165,82 @@ describe('resolveOutputFile', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('resolves a plain file name inside the output directory', async () => {
-    await expect(resolveOutputFile(dir, 'index-desktop.png')).resolves.toBe(
-      path.join(path.resolve(dir), 'index-desktop.png')
+  it('resolves validated relative paths inside the output directory', () => {
+    expect(resolveOutputPath(dir, 'example.com/index/desktop-1440x900.png')).toBe(
+      path.join(path.resolve(dir), 'example.com', 'index', 'desktop-1440x900.png')
     );
   });
 
-  it.each(['', '.', '..', '../escape.png', 'nested/file.png', '/etc/passwd'])(
-    'rejects %j',
-    async (name) => {
-      await expect(resolveOutputFile(dir, name)).rejects.toMatchObject({
+  it.each([
+    '',
+    '.',
+    '..',
+    '../escape.png',
+    'a/../../escape.png',
+    'a//b.png',
+    '/etc/passwd',
+    'a\\b.png',
+    'c:/x.png',
+    'name?.png',
+    'trailing./x.png',
+    'null\u0000/x.png',
+  ])('rejects %j', (relative) => {
+    expect(() => resolveOutputPath(dir, relative)).toThrow(BrowserCaptureError);
+  });
+
+  it('creates nested directories and rejects symbolic links along the path', async () => {
+    await ensureOutputDirectory(dir, ['example.com', 'docs']);
+    expect(fs.statSync(path.join(dir, 'example.com', 'docs')).isDirectory()).toBe(true);
+
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-outside-'));
+    try {
+      fs.symlinkSync(outside, path.join(dir, 'evil.com'));
+      await expect(ensureOutputDirectory(dir, ['evil.com', 'x'])).rejects.toMatchObject({
         code: 'OUTPUT_PATH_REJECTED',
       });
+      expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
     }
-  );
+  });
 
-  it('refuses to write through an existing symbolic link', async () => {
+  it('commits atomically and applies the existing-file policy', async () => {
+    const file = path.join(dir, 'a.png');
+    expect(await commitFile(file, Buffer.from('one'), 'skip')).toBe('written');
+    expect(await commitFile(file, Buffer.from('two'), 'skip')).toBe('exists');
+    expect(await commitFile(file, Buffer.from('two'), 'error')).toBe('exists');
+    expect(fs.readFileSync(file, 'utf8')).toBe('one');
+    expect(await commitFile(file, Buffer.from('three'), 'overwrite')).toBe('written');
+    expect(fs.readFileSync(file, 'utf8')).toBe('three');
+    // No temporary files are left behind.
+    expect(fs.readdirSync(dir)).toEqual(['a.png']);
+  });
+
+  it('never lets concurrent writers clobber each other', async () => {
+    const file = path.join(dir, 'race.png');
+    const outcomes = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => commitFile(file, Buffer.from(`w${i}`), 'skip'))
+    );
+    expect(outcomes.filter((o) => o === 'written')).toHaveLength(1);
+    expect(fs.readFileSync(file, 'utf8')).toMatch(/^w\d$/);
+    expect(fs.readdirSync(dir)).toEqual(['race.png']);
+  });
+
+  it('refuses to use or replace symbolic links', async () => {
     const outside = path.join(os.tmpdir(), `bc-outside-${process.pid}.png`);
-    fs.symlinkSync(outside, path.join(dir, 'link.png'));
-    const error = await resolveOutputFile(dir, 'link.png').catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(BrowserCaptureError);
-    expect((error as BrowserCaptureError).code).toBe('OUTPUT_PATH_REJECTED');
+    fs.writeFileSync(outside, 'outside');
+    try {
+      fs.symlinkSync(outside, path.join(dir, 'link.png'));
+      await expect(existingFileSize(path.join(dir, 'link.png'))).rejects.toMatchObject({
+        code: 'OUTPUT_PATH_REJECTED',
+      });
+      await expect(
+        commitFile(path.join(dir, 'link.png'), Buffer.from('x'), 'overwrite')
+      ).rejects.toMatchObject({ code: 'OUTPUT_PATH_REJECTED' });
+      expect(await commitFile(path.join(dir, 'link.png'), Buffer.from('x'), 'skip')).toBe('exists');
+      expect(fs.readFileSync(outside, 'utf8')).toBe('outside');
+    } finally {
+      fs.rmSync(outside, { force: true });
+    }
   });
 });

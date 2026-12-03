@@ -4,12 +4,12 @@
 src/
 ├── index.ts            Public API (the only package export)
 ├── errors.ts           Error classes and operation error codes
-├── api/                capture(), crawl(), shared run preparation, public result types
+├── api/                capture(), crawl(), run preparation, job queue, retries, manifest, result types
 ├── config/             types, Zod schemas + defineConfig, defaults, merge/precedence, viewports, config loading
 ├── security/           URL validation, network policy (private ranges, DNS), pinned-DNS HTTP fetch, output confinement
 ├── browser/            Browser/context/page lifecycle, page setup (UA, viewport, emulation), interception
 ├── crawler/            BFS crawler, frontier, robots.txt, sitemaps, URL normalization/scope/filters
-├── screenshot/         readiness → single PNG capture → format export (sharp), file naming
+├── screenshot/         readiness → single PNG capture → format export (sharp), output naming
 ├── input/              URL list files
 └── cli/                Commander program, terminal reporter, executable entrypoint
 ```
@@ -23,17 +23,26 @@ capture(targets, options)
   └─ withSession           launch (or borrow) browser → isolated BrowserContext
        ├─ crawlTargets     per target with crawl enabled → crawlFrom (see below); pages deduplicated
        │                   across targets by final URL
-       └─ takeScreenshot   per page × viewport (see below)
+       ├─ plan jobs        page × viewport (≤ maxJobs) → OutputRegistry.plan (deterministic paths)
+       └─ runQueue         `concurrency` workers; per job: takeScreenshot (+ retries for transient errors)
      finally: close pages → context → browser (only if owned)
+  └─ manifest            <output>/_manifests/<runId>.json (also on fail-fast, time limit, abort)
 ```
+
+- **Stops**: a user `signal` aborts everything (context closed) and rejects. Fail-fast and `maxRunDuration` use an
+  internal controller: jobs in flight are interrupted (`withPage` closes their page), queued jobs are not started,
+  both become `cancelled`, and `capture()` resolves with `run.stopReason`.
+- **Order**: outcomes are stored by job index; events report completion order with `jobIndex`.
+- **Retries** (`api/retry.ts`): only `NAVIGATION_FAILED`/`CAPTURE_FAILED` with transient causes; exponential
+  backoff (factor 2, max. 30 s), interruptible.
 
 `crawl()` uses the same preparation and session, without screenshots.
 
 ## Screenshot pipeline (`screenshot/`)
 
 ```
-takeScreenshot(url, viewport)
-  reserve file stem (FilenameRegistry: per run, case-insensitive, "-2" suffix on collision)
+takeScreenshot(url, viewport, plan)
+  resolve planned paths, create directories, apply existingFiles (all present + skip → no navigation)
   withPage
     preparePage      UA (device UA > override > installed Chromium without "Headless"),
                      viewport (+ isMobile/hasTouch for devices), color scheme, interception + policy
@@ -42,13 +51,18 @@ takeScreenshot(url, viewport)
                      → removeSelectors → fonts → images → layout stability → delay
     captureImage     ONE PNG buffer: viewport, or full page clipped to limits (no viewport resize)
   page closed
-  exportImage        per format: png = buffer as-is, webp/avif = sharp(buffer) → write final file
+  exportImage        per missing format: png = buffer as-is, webp/avif = sharp(buffer) → atomic commit
 ```
 
 - **Hard failures** (returned, not thrown): `NAVIGATION_FAILED`, `BLOCKED_URL`, `SELECTOR_TIMEOUT`,
   `CAPTURE_FAILED` (incl. invalid PNG), `EXPORT_FAILED` / `OUTPUT_PATH_REJECTED` (per file).
 - **Warnings**: recoverable readiness/limit conditions; the capture still counts as successful.
-- **Status**: `success` (all formats), `partial` (some formats), `failed` (nothing written).
+- **Status**: `success` (captured; all files written or kept), `skipped` (all files existed, no navigation),
+  `partial` (some files failed), `failed` (nothing written), `cancelled` (stop/time limit).
+- **Output** (`screenshot/naming.ts`, `security/output.ts`): `<host>/<path>/<variant>.<format>`; lossy URL
+  representations get `~<sha256-10>`; the existing-files policy is checked before navigating and again at commit
+  (temp file + rename for `overwrite`, hard link / exclusive copy otherwise); directories are created level by level
+  and must not be symlinks.
 - **Limits** (`config/viewports.ts`): viewports are validated against `maxHeight`/`maxPixels` and the 16383 px
   WebP/AVIF width limit at resolution time; full-page height is clipped to `maxCssHeight()`; auto-scroll stops at that
   height or `scrollTimeout`; readiness waits share `readyTimeout`.
