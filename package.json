@@ -52,13 +52,13 @@
   ],
   "author": "Victor Nascimento",
   "license": "MIT",
-  "homepage": "https://github.com/victornns/browser-capture-cli#readme",
+  "homepage": "https://github.com/victornns/browser-capture#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/victornns/browser-capture-cli.git"
+    "url": "git+https://github.com/victornns/browser-capture.git"
   },
   "bugs": {
-    "url": "https://github.com/victornns/browser-capture-cli/issues"
+    "url": "https://github.com/victornns/browser-capture/issues"
   },
   "dependencies": {
     "commander": "^15.1.0",

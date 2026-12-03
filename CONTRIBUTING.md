@@ -10,8 +10,8 @@ Requirements: Node.js 24 (see `.nvmrc`) and git. On Linux, Chromium needs its sy
 the README's Troubleshooting section).
 
 ```bash
-git clone https://github.com/victornns/browser-capture-cli.git
-cd browser-capture-cli
+git clone https://github.com/victornns/browser-capture.git
+cd browser-capture
 npm ci                   # also downloads Chrome for Testing into ~/.cache/puppeteer
 npm test
 ```

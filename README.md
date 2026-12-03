@@ -518,7 +518,7 @@ report a vulnerability.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, checks and conventions,
 [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organized and [CHANGELOG.md](CHANGELOG.md) for release
-notes. Source code and issues: [github.com/victornns/browser-capture-cli](https://github.com/victornns/browser-capture-cli).
+notes. Source code and issues: [github.com/victornns/browser-capture](https://github.com/victornns/browser-capture).
 
 ## License
 

@@ -44,4 +44,4 @@ First public release of Browser Capture, published on npm as `browser-capture` w
 
 - Node.js 24 or later. Installing downloads a Chrome for Testing build (Puppeteer) and Sharp binaries.
 
-[1.0.0]: https://github.com/victornns/browser-capture-cli/releases/tag/v1.0.0
+[1.0.0]: https://github.com/victornns/browser-capture/releases/tag/v1.0.0
