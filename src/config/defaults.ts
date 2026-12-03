@@ -32,7 +32,15 @@ export const VIEWPORTS: Readonly<Record<ViewportName, Readonly<Viewport>>> = Obj
 
 export const VIEWPORT_NAMES = Object.keys(VIEWPORTS) as ViewportName[];
 
-export const IMAGE_FORMATS: readonly ImageFormat[] = Object.freeze(['png', 'webp', 'avif']);
+export const IMAGE_FORMATS: readonly ImageFormat[] = Object.freeze(['png', 'webp', 'avif', 'jpeg']);
+
+/** File extension written for each format (`jpeg` files use `.jpg`). */
+export const FORMAT_EXTENSIONS: Readonly<Record<ImageFormat, string>> = Object.freeze({
+  png: 'png',
+  webp: 'webp',
+  avif: 'avif',
+  jpeg: 'jpg',
+});
 
 /** Bounds enforced by validation. */
 export const VIEWPORT_BOUNDS = Object.freeze({
@@ -46,7 +54,7 @@ export const VIEWPORT_BOUNDS = Object.freeze({
 export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreeze({
   viewports: [...VIEWPORT_NAMES],
   formats: ['png', 'webp'],
-  quality: { webp: 'lossless', avif: 80 },
+  quality: { webp: 'lossless', avif: 80, jpeg: 90 },
   fullPage: true,
   autoScroll: true,
   waitForFonts: true,
@@ -121,6 +129,21 @@ export const RUN_LIMITS = Object.freeze({
   maxRetryDelay: 30_000,
   retryBackoffFactor: 2,
 });
+
+/** Source extensions accepted by `convert`. */
+export const CONVERTIBLE_EXTENSIONS: ReadonlySet<string> = new Set([
+  '.png',
+  '.webp',
+  '.avif',
+  '.jpg',
+  '.jpeg',
+]);
+
+/** Default `convert` output directory, inside the run output directory. */
+export const CONVERTED_DIR = 'converted';
+
+/** Lossless WebP effort (0-6): slowest setting, smallest files; pixels are identical. */
+export const WEBP_LOSSLESS_EFFORT = 6;
 
 /** Manifests directory inside the output root (never produced by host directory names). */
 export const MANIFEST_DIR = '_manifests';

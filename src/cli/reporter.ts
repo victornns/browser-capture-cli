@@ -1,4 +1,10 @@
-import type { CaptureResult, CrawlResult, ProgressEvent } from '../index.js';
+import type {
+  CaptureResult,
+  ConvertProgressEvent,
+  ConvertResult,
+  CrawlResult,
+  ProgressEvent,
+} from '../index.js';
 import { redactText } from '../security/redact.js';
 
 /**
@@ -91,6 +97,54 @@ export function createReporter(output: (text: string) => void) {
           (stats.warnings ? `, ${stats.warnings} with warnings` : '') +
           (stats.rejected ? `, ${stats.rejected} URL(s) rejected` : '') +
           (result.crawl?.errors.length ? `, ${result.crawl.errors.length} crawl error(s)` : '') +
+          ` in ${seconds(result.durationMs)}\nOutput: ${result.outputDir}\n`
+      );
+      for (const warning of result.run.warnings)
+        write(`warning ${warning.code}: ${warning.message}\n`);
+    },
+
+    onConvertProgress(event: ConvertProgressEvent): void {
+      switch (event.type) {
+        case 'input:rejected':
+          write(`[rejected] ${event.rejection.input}: ${event.rejection.error.message}\n`);
+          break;
+        case 'manifest':
+          write(`Manifest: ${event.path}\n`);
+          break;
+        case 'image': {
+          const { result, index, total } = event;
+          const percent = Math.round((index / total) * 100);
+          const written = result.files
+            .filter((file) => file.status === 'success')
+            .map((file) => `${file.format} ${file.width}×${file.height}`);
+          const kept = result.files.filter((file) => file.status === 'skipped').length;
+          write(
+            `[${index}/${total}] (${percent}%) ${result.source}` +
+              (written.length ? ` [${written.join(', ')}]` : '') +
+              (kept ? ` (${kept} existing file(s) kept)` : '') +
+              (result.status === 'skipped' ? ' SKIPPED: already converted' : '') +
+              (result.ok ? '' : ` ${result.status.toUpperCase()}: ${result.error?.message}`) +
+              '\n'
+          );
+          for (const warning of result.warnings) {
+            write(`    warning ${warning.code}: ${warning.message}\n`);
+          }
+          break;
+        }
+      }
+    },
+
+    convertSummary(result: ConvertResult): void {
+      const { stats } = result;
+      write(
+        `\nImages: ${stats.succeeded}/${stats.images} converted` +
+          (stats.partial ? ` (${stats.partial} partial)` : '') +
+          (stats.skipped ? `, ${stats.skipped} skipped` : '') +
+          (stats.cancelled ? `, ${stats.cancelled} cancelled` : '') +
+          `, files: ${stats.filesWritten}/${stats.files} written` +
+          (stats.filesSkipped ? ` (${stats.filesSkipped} kept)` : '') +
+          (stats.warnings ? `, ${stats.warnings} with warnings` : '') +
+          (stats.rejected ? `, ${stats.rejected} input(s) rejected` : '') +
           ` in ${seconds(result.durationMs)}\nOutput: ${result.outputDir}\n`
       );
       for (const warning of result.run.warnings)

@@ -222,6 +222,24 @@ try {
     'manifest written'
   );
 
+  step('offline convert with the installed package');
+  const convertChild = spawn(
+    process.execPath,
+    [cli, 'convert', 'shots', '-r', '--width', '100', '-o', 'converted'],
+    { cwd: consumer, stdio: 'inherit' }
+  );
+  const [convertCode] = await once(convertChild, 'exit');
+  check(convertCode === 0, 'convert exited with 0');
+  const converted = fs
+    .readdirSync(path.join(consumer, 'converted'), { recursive: true })
+    .map(String);
+  for (const format of ['png', 'webp']) {
+    check(
+      converted.some((file) => file.endsWith(`mobile-420x932.${format}`)),
+      `converted ${format} written`
+    );
+  }
+
   console.log('\nPackage validation passed.');
 } finally {
   if (keep) console.log(`\nKept ${work}`);

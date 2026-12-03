@@ -1,13 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import { MANIFEST_DIR } from '../config/defaults.js';
-import type { ResolvedRunSettings, ResolvedTargetSettings, Viewport } from '../config/types.js';
+import type {
+  ResolvedConvertSettings,
+  ResolvedRunSettings,
+  ResolvedTargetSettings,
+  Viewport,
+} from '../config/types.js';
 import { errorMessage, type OperationError } from '../errors.js';
 import { commitFile, ensureOutputDirectory } from '../security/output.js';
 import { redactText, redactUrl } from '../security/redact.js';
 import { VERSION } from '../version.js';
 import type { PreparedTarget } from './run.js';
-import type { CaptureResult } from './types.js';
+import type { CaptureResult, ConvertResult } from './types.js';
 
 /**
  * One JSON manifest per `capture()` run: `<output>/_manifests/<runId>.json`.
@@ -189,8 +194,78 @@ export function buildManifest(input: ManifestInput) {
 
 export type RunManifest = ReturnType<typeof buildManifest>;
 
+export interface ConvertManifestInput {
+  status: Extract<ManifestStatus, 'completed' | 'aborted' | 'failed'>;
+  result: ConvertResult;
+  settings: ResolvedConvertSettings;
+  /** Source path of each image as shown in the manifest (relative to its input, no absolute paths). */
+  labels: string[];
+  finishedAt: Date;
+  error?: unknown;
+}
+
+/** Manifest of a `convert()` run, written to the same `_manifests` directory. */
+export function buildConvertManifest(input: ConvertManifestInput) {
+  const { result, settings } = input;
+  const text = (message: string) => redactText(message, result.outputDir);
+  const error = (e: OperationError) => ({ ...e, message: text(e.message) });
+
+  return {
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    command: 'convert' as const,
+    tool: { name: 'browser-capture', version: VERSION },
+    runId: result.run.id,
+    status: input.status,
+    startedAt: result.startedAt,
+    finishedAt: input.finishedAt.toISOString(),
+    durationMs: input.finishedAt.getTime() - Date.parse(result.startedAt),
+    ...(input.error === undefined
+      ? {}
+      : {
+          error: {
+            name: input.error instanceof Error ? input.error.name : 'Error',
+            message: text(errorMessage(input.error)),
+          },
+        }),
+    settings: {
+      formats: settings.formats,
+      quality: settings.quality,
+      resize: settings.resize,
+      recursive: settings.recursive,
+      concurrency: settings.concurrency,
+      existingFiles: settings.existingFiles,
+    },
+    rejected: result.rejected.map((r) => ({ input: text(r.input), error: error(r.error) })),
+    images: result.images.map((image, index) => ({
+      index,
+      source: input.labels[index] ?? null,
+      status: image.status,
+      durationMs: image.durationMs,
+      width: image.width ?? null,
+      height: image.height ?? null,
+      warnings: image.warnings.map((w) => ({ ...w, message: text(w.message) })),
+      error: image.error ? error(image.error) : null,
+      files: image.files.map((file) => ({
+        format: file.format,
+        path: file.relativePath,
+        status: file.status,
+        replaced: file.status === 'success' ? file.replaced : false,
+        bytes: file.status === 'failed' ? null : file.bytes,
+        width: file.status === 'success' ? file.width : null,
+        height: file.status === 'success' ? file.height : null,
+        error: file.status === 'failed' ? error(file.error) : null,
+      })),
+    })),
+    warnings: result.run.warnings.map((w) => ({ ...w, message: text(w.message) })),
+    stats: result.stats,
+  };
+}
+
 /** Writes the manifest atomically without ever replacing an existing one. Returns its path. */
-export async function writeManifest(outputDir: string, manifest: RunManifest): Promise<string> {
+export async function writeManifest(
+  outputDir: string,
+  manifest: { runId: string }
+): Promise<string> {
   const directory = await ensureOutputDirectory(outputDir, [MANIFEST_DIR]);
   const file = path.join(directory, `${manifest.runId}.json`);
   const outcome = await commitFile(

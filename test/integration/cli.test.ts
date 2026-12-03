@@ -259,7 +259,7 @@ describe('CLI', () => {
     });
 
     it.each([
-      [['--formats', 'jpeg'], 'unknown format'],
+      [['--formats', 'gif'], 'unknown format'],
       [['--viewports', 'og=1200'], 'malformed custom viewport'],
       [['--viewports', 'og=10x10'], 'custom viewport below the minimum size'],
       [['--viewports', 'a=800x600,A=900x600'], 'duplicate viewport names'],

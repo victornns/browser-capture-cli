@@ -1,3 +1,4 @@
+import { FORMAT_EXTENSIONS } from '../config/defaults.js';
 import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
 
 /**
@@ -24,7 +25,7 @@ const SEGMENT_MAX = 60;
 const PATH_MAX = 160;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i;
 /** Segments that look like our output files get a trailing `_` so they never clash with a file. */
-const OUTPUT_LIKE = /\.(png|webp|avif|json|tmp)$/i;
+const OUTPUT_LIKE = /\.(png|webp|avif|jpe?g|json|tmp)$/i;
 
 /** Maps a raw (percent-encoded) URL component to a safe directory name. */
 export function sanitizeSegment(raw: string): string {
@@ -131,8 +132,11 @@ export class OutputRegistry {
   readonly #used = new Set<string>();
 
   plan(url: string, variant: CaptureVariant, formats: readonly ImageFormat[]): OutputPlan {
-    const directory = pageDirectory(new URL(url));
-    const base = captureBaseName(variant);
+    return this.planFile(pageDirectory(new URL(url)), captureBaseName(variant), formats);
+  }
+
+  /** Reserves `<directory>/<base>.<format>` for each format, suffixing `base` on a clash. */
+  planFile(directory: string[], base: string, formats: readonly ImageFormat[]): OutputPlan {
     let baseName = base;
     for (let n = 2; this.#used.has(`${directory.join('/')}/${baseName}`.toLowerCase()); n++) {
       baseName = `${base}-${n}`;
@@ -140,7 +144,8 @@ export class OutputRegistry {
     this.#used.add(`${directory.join('/')}/${baseName}`.toLowerCase());
 
     const files: OutputPlan['files'] = {};
-    for (const format of formats) files[format] = [...directory, `${baseName}.${format}`].join('/');
+    for (const format of formats)
+      files[format] = [...directory, `${baseName}.${FORMAT_EXTENSIONS[format]}`].join('/');
     return { directory, baseName, files, collided: baseName !== base };
   }
 }

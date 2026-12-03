@@ -19,7 +19,11 @@ First public release of Browser Capture, published on npm as `browser-capture` w
 - **Screenshots**: viewport presets (`mobile` 420×932, `tablet` 768×1024, `desktop` 1440×900, `wide` 1920×1080),
   custom viewports with pixel density and Puppeteer device emulation; full-page or viewport captures; one capture
   per URL × viewport exported as PNG and WebP (both lossless by default, via Sharp), lossy WebP (`quality.webp`) and/or AVIF
-  (quality 80, 4:4:4).
+  (quality 80, 4:4:4) or JPEG (opt-in, quality 90, 4:4:4, `.jpg`).
+- **Conversion**: `convert` command and `convert()` API for existing PNG, WebP, AVIF and JPEG images (files and
+  directories, optional recursion), without a browser: same Sharp pipeline and defaults as `capture` (lossless PNG
+  and WebP), optional proportional resize without upscaling by default, `output/converted/` by default, existing-files
+  policy with fingerprints, manifest, and never replacing source files.
 - **Fidelity**: readiness pipeline (network idle, fonts, images, layout stability), auto-scroll for lazy content,
   `waitForSelector`, `hideSelectors`, `removeSelectors`, animation disabling, color scheme emulation and image
   size limits.

@@ -2,6 +2,10 @@ import type { Browser } from 'puppeteer';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
+  ExistingFilesPolicy,
+  ImageFormat,
+  QualitySettings,
+  ResizeSettings,
   RunSettings,
   TargetSettings,
   UrlConfig,
@@ -14,7 +18,7 @@ import type {
   SeedCrawlSummary,
   SkipReason,
 } from '../crawler/crawler.js';
-import type { OperationError } from '../errors.js';
+import type { CaptureWarning, OperationError } from '../errors.js';
 import type { FileResult } from '../screenshot/export.js';
 import type { ScreenshotOutcome } from '../screenshot/screenshot.js';
 
@@ -72,7 +76,7 @@ export interface CaptureOptions extends RunOptions, RunSettings {}
 
 export type CrawlOptions = RunOptions;
 
-/** An input that was rejected before any navigation (invalid or blocked URL). */
+/** An input that was rejected before any work (invalid or blocked URL, unusable path). */
 export interface TargetRejection {
   input: string;
   error: OperationError;
@@ -184,6 +188,91 @@ export interface CaptureResult {
   /** Absolute path of the run manifest (when written). */
   manifestPath?: string;
   stats: CaptureStats;
+  startedAt: string;
+  durationMs: number;
+}
+
+/** Options of `convert()`. */
+export interface ConvertOptions {
+  /** Global configuration; `formats`, `quality`, `output`, `concurrency`, … apply as in `capture()`. */
+  config?: BrowserCaptureConfig;
+  /** Output formats. Default: `['png', 'webp']` (both lossless). */
+  formats?: ImageFormat[];
+  quality?: QualitySettings;
+  /** Proportional resize; the original dimensions are kept without it. */
+  resize?: ResizeSettings;
+  /** Look for images in the subdirectories of directory inputs. Default: `false`. */
+  recursive?: boolean;
+  /**
+   * Output directory. Default: `<output>/converted` (`output` from `config`, else `"output"`).
+   * Directory inputs keep their structure below it; file inputs are written directly in it.
+   */
+  output?: string;
+  /** Images converted in parallel. Default: `2`. */
+  concurrency?: number;
+  /** Default: `skip` (kept only when produced from the same source with the same settings). */
+  existingFiles?: ExistingFilesPolicy;
+  /** Write a manifest to `<output>/_manifests/<runId>.json`. Default: `true`. */
+  manifest?: boolean;
+  /** Aborts the run; the call rejects with an AbortError. */
+  signal?: AbortSignal;
+  onProgress?: (event: ConvertProgressEvent) => void;
+}
+
+type WithoutCaptureFields<T> = T extends unknown ? Omit<T, 'url' | 'viewport'> : never;
+
+/** A converted file: a `FileResult` without the capture-only `url` and `viewport`. */
+export type ConvertFileResult = WithoutCaptureFields<FileResult>;
+
+export interface ConvertImageResult {
+  /** Absolute path of the source image. */
+  source: string;
+  /** Source dimensions (absent when the image could not be read). */
+  width?: number;
+  height?: number;
+  /** `success`/`skipped`: every file written/kept; `partial`: some failed; `cancelled`: not run. */
+  status: 'success' | 'skipped' | 'partial' | 'failed' | 'cancelled';
+  ok: boolean;
+  error?: OperationError;
+  durationMs: number;
+  /** One entry per requested format, in `formats` order. */
+  files: ConvertFileResult[];
+  warnings: CaptureWarning[];
+}
+
+export type ConvertProgressEvent =
+  | { type: 'input:rejected'; rejection: TargetRejection }
+  | { type: 'image'; result: ConvertImageResult; index: number; total: number }
+  | { type: 'manifest'; path: string };
+
+export interface ConvertStats {
+  images: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  partial: number;
+  cancelled: number;
+  rejected: number;
+  files: number;
+  filesWritten: number;
+  filesSkipped: number;
+  filesFailed: number;
+  warnings: number;
+}
+
+export interface ConvertResult {
+  /** `true` when nothing was rejected and every image is `success` or `skipped`. */
+  ok: boolean;
+  /** Absolute output directory. */
+  outputDir: string;
+  /** One entry per source image, in input order (directory contents sorted by path). */
+  images: ConvertImageResult[];
+  files: ConvertFileResult[];
+  /** Inputs that are missing, unsupported or empty directories' errors. */
+  rejected: TargetRejection[];
+  run: { id: string; warnings: RunWarning[] };
+  manifestPath?: string;
+  stats: ConvertStats;
   startedAt: string;
   durationMs: number;
 }

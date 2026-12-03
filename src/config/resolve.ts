@@ -1,10 +1,12 @@
 import { normalizeUrl } from '../crawler/url.js';
-import { DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from './defaults.js';
-import { RUN_SETTING_KEYS, TARGET_SETTING_KEYS } from './schema.js';
+import * as path from 'node:path';
+import { CONVERTED_DIR, DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from './defaults.js';
+import { type ConvertOptionsInput, RUN_SETTING_KEYS, TARGET_SETTING_KEYS } from './schema.js';
 import type {
   BrowserCaptureConfig,
   BrowserSettings,
   MergedTargetSettings,
+  ResolvedConvertSettings,
   ResolvedRunSettings,
   ResolvedTargetSettings,
   RunSettings,
@@ -159,4 +161,31 @@ export function resolveRunSettings(
     { ...pick(config), browser: config?.browser },
     { ...pick(explicit), browser: explicit?.launch }
   );
+}
+
+/**
+ * Resolves `convert()` settings: explicit options > global config > internal defaults.
+ * Without an explicit `output`, files go to `<output>/converted` (`output` from the config or
+ * the default).
+ */
+export function resolveConvertSettings(
+  config?: BrowserCaptureConfig,
+  explicit: ConvertOptionsInput = {}
+): ResolvedConvertSettings {
+  const target = mergeSettings<MergedTargetSettings>(
+    DEFAULT_TARGET_SETTINGS,
+    toTargetLayer(config),
+    toTargetLayer({ formats: explicit.formats, quality: explicit.quality })
+  );
+  const run = resolveRunSettings(config, explicit);
+  return {
+    formats: target.formats,
+    quality: target.quality,
+    resize: { ...explicit.resize, upscale: explicit.resize?.upscale ?? false },
+    recursive: explicit.recursive ?? false,
+    output: explicit.output ?? path.join(run.output, CONVERTED_DIR),
+    concurrency: run.concurrency,
+    existingFiles: run.existingFiles,
+    manifest: run.manifest,
+  };
 }

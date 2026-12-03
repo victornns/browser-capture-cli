@@ -12,6 +12,7 @@ export type OperationErrorCode =
   | 'EXPORT_FAILED'
   | 'OUTPUT_PATH_REJECTED'
   | 'FILE_EXISTS'
+  | 'INVALID_IMAGE'
   | 'CANCELLED';
 
 /**
@@ -101,6 +102,7 @@ const OPERATION_CODES: ReadonlySet<string> = new Set<OperationErrorCode>([
   'EXPORT_FAILED',
   'OUTPUT_PATH_REJECTED',
   'FILE_EXISTS',
+  'INVALID_IMAGE',
   'CANCELLED',
 ]);
 

@@ -41,7 +41,20 @@ export interface Viewport {
   userAgent?: string;
 }
 
-export type ImageFormat = 'png' | 'webp' | 'avif';
+export type ImageFormat = 'png' | 'webp' | 'avif' | 'jpeg';
+
+/**
+ * Proportional resize. With both measures the image fits inside the box (aspect ratio kept).
+ * Without measures the original dimensions are preserved.
+ */
+export interface ResizeSettings {
+  /** Maximum width in pixels. */
+  width?: number;
+  /** Maximum height in pixels. */
+  height?: number;
+  /** Allow enlarging images smaller than the requested size. Default: `false`. */
+  upscale?: boolean;
+}
 
 /** WebP encoding mode: `'lossless'` or a lossy quality from 1 to 100. */
 export type WebpQuality = number | 'lossless';
@@ -53,6 +66,8 @@ export interface QualitySettings {
   webp?: WebpQuality;
   /** 1–100. Default: `80` (chroma subsampling 4:4:4). */
   avif?: number;
+  /** 1–100. Default: `90` (chroma subsampling 4:4:4). JPEG has no alpha: transparency is flattened onto white. */
+  jpeg?: number;
 }
 
 export interface CaptureLimits {
@@ -273,6 +288,19 @@ export interface MergedTargetSettings {
 
 export interface ResolvedTargetSettings extends Omit<MergedTargetSettings, 'viewports'> {
   viewports: Viewport[];
+}
+
+/** Settings of `convert()` after merging all layers. */
+export interface ResolvedConvertSettings {
+  formats: ImageFormat[];
+  quality: Required<QualitySettings>;
+  resize: ResizeSettings;
+  recursive: boolean;
+  /** Output directory (default: `<output>/converted`). */
+  output: string;
+  concurrency: number;
+  existingFiles: ExistingFilesPolicy;
+  manifest: boolean;
 }
 
 export interface ResolvedBrowserSettings {

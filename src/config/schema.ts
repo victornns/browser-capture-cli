@@ -111,6 +111,7 @@ const targetShape = {
     .strictObject({
       webp: z.union([quality, z.literal('lossless')]).optional(),
       avif: quality.optional(),
+      jpeg: quality.optional(),
     })
     .optional(),
   fullPage: z.boolean().optional(),
@@ -184,6 +185,31 @@ export const runOptionsSchema = z.strictObject({
 });
 
 export type RunSettingsInput = z.infer<typeof runOptionsSchema>;
+
+const resizeSchema = z.strictObject({
+  width: z.number().int().min(1).max(65_535).optional(),
+  height: z.number().int().min(1).max(65_535).optional(),
+  upscale: z.boolean().optional(),
+});
+
+/** Options accepted by `convert()`: shared encoding and run settings, plus resize. */
+export const convertOptionsSchema = z.strictObject({
+  formats: targetShape.formats,
+  quality: targetShape.quality,
+  resize: resizeSchema.optional(),
+  recursive: z.boolean().optional(),
+  output: runShape.output,
+  concurrency: runShape.concurrency,
+  existingFiles: runShape.existingFiles,
+  manifest: runShape.manifest,
+});
+
+export type ConvertOptionsInput = z.infer<typeof convertOptionsSchema>;
+
+/** @throws {ConfigError} */
+export function parseConvertOptions(input: unknown): ConvertOptionsInput {
+  return parseWith(convertOptionsSchema, input, 'options');
+}
 
 function parseWith<T>(schema: z.ZodType<T>, input: unknown, label: string): T {
   const result = schema.safeParse(input);

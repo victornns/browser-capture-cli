@@ -48,6 +48,17 @@ capture(targets, options)
 
 `crawl()` uses the same preparation and session, without screenshots.
 
+## Image conversion (`api/convert.ts`)
+
+`convert()` needs no browser or network. Inputs (files, directories; recursive scan skips the output directory and
+symlinks) become jobs with a planned output via `OutputRegistry.planFile()` (structure mirrored for directories,
+numeric suffix + `FILENAME_COLLISION` on clashes). Per job: read source → fingerprint = SHA-256 of
+(source content, format, quality, resize) → `checkExisting` (same policy code as capture) → one Sharp decode →
+`exportImage` with an `ImageTransform` (proportional `fit: 'inside'` resize, `withoutEnlargement` unless
+`upscale`; PNG re-encoded losslessly by Sharp). A target that is the same inode as its source is rejected. Same
+queue, atomic commit, path safety and manifest (`command: 'convert'`) as `capture()`; output defaults to
+`<output>/converted`.
+
 ## Screenshot pipeline (`screenshot/`)
 
 ```

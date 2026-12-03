@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { AVIF_CHROMA_SUBSAMPLING } from '../config/defaults.js';
-import type { ImageFormat, ResolvedTargetSettings, Viewport } from '../config/types.js';
+import type {
+  ImageFormat,
+  QualitySettings,
+  ResizeSettings,
+  ResolvedTargetSettings,
+  Viewport,
+} from '../config/types.js';
 
 /**
  * Capture fingerprints: a hash of everything that determines the pixels of an output file
@@ -18,6 +24,40 @@ import type { ImageFormat, ResolvedTargetSettings, Viewport } from '../config/ty
 const RENDER_VERSION = 1;
 const XMP_NAMESPACE = 'urn:browser-capture:1.0';
 const XMP_KEYWORD = 'XML:com.adobe.xmp';
+
+function qualityKey(format: ImageFormat, quality: Required<QualitySettings>) {
+  return format === 'webp'
+    ? { webp: quality.webp }
+    : format === 'avif'
+      ? { avif: quality.avif, chroma: AVIF_CHROMA_SUBSAMPLING }
+      : format === 'jpeg'
+        ? { jpeg: quality.jpeg, chroma: AVIF_CHROMA_SUBSAMPLING }
+        : null;
+}
+
+/**
+ * Fingerprint of a converted file: the source content (SHA-256), the output format and
+ * quality, and the resize settings. Same scheme and embedding as capture fingerprints.
+ */
+export function convertFingerprint(
+  sourceSha256: string,
+  format: ImageFormat,
+  quality: Required<QualitySettings>,
+  resize: ResizeSettings
+): string {
+  const input = {
+    v: RENDER_VERSION,
+    convert: sourceSha256,
+    resize: {
+      width: resize.width ?? null,
+      height: resize.height ?? null,
+      upscale: resize.upscale ?? false,
+    },
+    format,
+    quality: qualityKey(format, quality),
+  };
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex');
+}
 
 export function captureFingerprint(
   url: string,
@@ -52,12 +92,7 @@ export function captureFingerprint(
     maxPixels: settings.limits.maxPixels,
     allowPrivateNetwork: settings.network.allowPrivateNetwork,
     format,
-    quality:
-      format === 'webp'
-        ? { webp: settings.quality.webp }
-        : format === 'avif'
-          ? { avif: settings.quality.avif, chroma: AVIF_CHROMA_SUBSAMPLING }
-          : null,
+    quality: qualityKey(format, settings.quality),
   };
   return createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }

@@ -187,7 +187,7 @@ describe('capture options resolution', () => {
       userAgent: s.userAgent,
     }).toEqual({
       formats: ['png', 'webp'],
-      quality: { webp: 'lossless', avif: 80 },
+      quality: { webp: 'lossless', avif: 80, jpeg: 90 },
       fullPage: true,
       autoScroll: true,
       waitForFonts: true,
@@ -213,7 +213,7 @@ describe('capture options resolution', () => {
       config: { quality: { avif: 60 }, delay: 1000, fullPage: true },
       explicit: { quality: { webp: 50 }, delay: 0, fullPage: false, autoScroll: false },
     });
-    expect(s.quality).toEqual({ webp: 50, avif: 60 });
+    expect(s.quality).toEqual({ webp: 50, avif: 60, jpeg: 90 });
     expect(s.delay).toBe(0);
     expect(s.fullPage).toBe(false);
     expect(s.autoScroll).toBe(false);
@@ -242,7 +242,7 @@ describe('capture options resolution', () => {
   });
 
   it.each<[string, unknown]>([
-    ['jpeg format', { formats: ['jpeg'] }],
+    ['gif format', { formats: ['gif'] }],
     ['duplicate formats', { formats: ['png', 'png'] }],
     ['empty formats', { formats: [] }],
     ['quality 0', { quality: { webp: 0 } }],

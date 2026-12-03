@@ -3,11 +3,18 @@
  */
 
 export { capture } from './api/capture.js';
+export { convert } from './api/convert.js';
 export { crawl } from './api/crawl.js';
 export type {
   CaptureOptions,
   CaptureResult,
   CaptureStats,
+  ConvertFileResult,
+  ConvertImageResult,
+  ConvertOptions,
+  ConvertProgressEvent,
+  ConvertResult,
+  ConvertStats,
   CrawlOptions,
   CrawlReport,
   CrawlResult,
@@ -26,6 +33,7 @@ export { loadConfig } from './config/load.js';
 export {
   DEFAULT_RUN_SETTINGS,
   DEFAULT_TARGET_SETTINGS,
+  CONVERTED_DIR,
   IMAGE_FORMATS,
   MANIFEST_DIR,
   VIEWPORTS,
@@ -45,6 +53,7 @@ export type {
   ImageFormat,
   NetworkSettings,
   QualitySettings,
+  ResizeSettings,
   WebpQuality,
   RunSettings,
   TargetSettings,

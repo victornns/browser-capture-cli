@@ -2,14 +2,15 @@
 
 A configurable website crawler and screenshot capture tool built with Node.js, TypeScript, and Puppeteer.
 
-Capture individual pages or discover entire websites, generate responsive screenshots, and export images in PNG, WebP, and AVIF through a command-line interface or a typed programmatic API.
+Capture individual pages or discover entire websites, generate responsive screenshots, and export images in PNG, WebP, AVIF, and JPEG through a command-line interface or a typed programmatic API.
 
 ## Features
 
 - Single and multiple URL capture.
 - Website crawling through internal links and sitemaps.
 - Responsive viewport presets and custom dimensions.
-- PNG, WebP, and AVIF image export.
+- PNG, WebP, AVIF, and optional JPEG image export.
+- Offline conversion and proportional resizing of existing screenshots, without a browser.
 - Full-page and viewport-only screenshots.
 - Automatic lazy loading, font loading, and layout stabilization.
 - Global, per-domain, and per-URL configuration.
@@ -97,8 +98,9 @@ For full-page screenshots, the final image height depends on the rendered page c
 | WebP | Lossless (pixel-exact, converted with Sharp) | Yes |
 | WebP (lossy) | 1–100, via `--webp-quality` | No |
 | AVIF | 80, 4:4:4 chroma subsampling | No |
+| JPEG | 90, 4:4:4 chroma subsampling, written as `.jpg` | No |
 
-The default formats are `png` and `webp`, both lossless. WebP is lossless unless a numeric quality is set; AVIF is always opt-in (`--formats png,webp,avif`).
+The default formats of `capture` and `convert` are `png` and `webp`, both lossless. WebP is lossless unless a numeric quality is set; AVIF and JPEG are always opt-in (`--formats png,webp,avif,jpeg`; `jpg` is accepted as an alias). JPEG has no alpha channel, so transparency is flattened onto white.
 
 Each page is captured once per viewport. Additional image formats are generated from the original capture without navigating to the page again.
 
@@ -354,6 +356,57 @@ The crawler respects robots.txt by default, validates HTTP responses, filters un
 
 Pages that are not linked, listed in a sitemap, or publicly accessible may not be discovered.
 
+### Converting images
+
+The `convert` command processes existing PNG, WebP, AVIF, and JPEG (`.jpg`/`.jpeg`) images without opening Chromium or requesting any URL. It reuses the encoding pipeline of `capture`.
+
+```bash
+# Files, several files, or directories (add -r to search subdirectories)
+npm run cli -- convert output/example.com/index/desktop-1440x900.png
+npm run cli -- convert a.png b.webp
+npm run cli -- convert output --recursive
+```
+
+By default each image is exported as **lossless PNG and lossless WebP** to `output/converted/`, with its original dimensions. Source files are never modified or replaced.
+
+- Directory inputs keep their structure below the output directory (`output/example.com/about/mobile-420x932.png` → `output/converted/example.com/about/mobile-420x932.webp`); file inputs are written directly in it. The output directory is skipped while scanning, and symbolic links are not followed.
+- `--output <dir>` sets the exact output directory. Without it, the directory is `<output>/converted`, where `<output>` comes from the configuration file (default `output`).
+- Formats and quality use the same options as `capture`: `--formats`, `--webp-quality lossless|1-100`, `--avif-quality`, `--jpeg-quality`.
+- Optional proportional resize with `--width` and/or `--height` (with both, the image fits inside the box). Images are never enlarged unless `--upscale` is set. Without measures, dimensions are preserved.
+- `--existing skip|overwrite|error` works as in `capture`. With `skip`, files are reused only when they were produced from the same source content with the same settings (fingerprint embedded as XMP).
+- Sources that would produce the same output name (for example `a/x.png` and `b/x.png` passed as files, or `x.png` and `x.webp` converted to the same format) are never overwritten: later ones get a numeric suffix (`x-2.png`) and a `FILENAME_COLLISION` warning.
+- A manifest is written to `<output>/_manifests/<runId>.json` (`--no-manifest` disables it). Unsupported or missing inputs are reported as rejected, and the exit code is `1`.
+
+```bash
+# Half-size lossless copies, keeping proportions (no upscaling)
+npm run cli -- convert output -r --width 960 -o output/half
+
+# Lossy WebP and AVIF for publishing
+npm run cli -- convert output -r -f webp,avif --webp-quality 85 --avif-quality 60
+
+# JPEG (`jpg` is an alias of `jpeg`) and lossy WebP
+npm run cli -- convert output -r -f jpg,webp --jpeg-quality 85 --webp-quality 80
+
+# A single file
+npm run cli -- convert output/example.com/index/desktop-1440x900.png
+```
+
+Programmatic API:
+
+```ts
+import { convert } from 'browser-capture';
+
+const result = await convert(['output/example.com'], {
+  recursive: true,
+  resize: { width: 960 }, // optional; never enlarges unless `upscale: true`
+  // formats: ['png', 'webp'] and lossless WebP are the defaults
+});
+
+console.log(result.stats.filesWritten, result.outputDir);
+```
+
+`convert()` returns per-image and per-file results (`result.images`, `result.files`), inputs that were rejected (`result.rejected`), and the manifest path. Per-image problems never throw; invalid options, an empty input list, and an abort do.
+
 ### Local development
 
 Localhost and private network addresses are blocked by default.
@@ -379,6 +432,7 @@ Only enable private network access for trusted targets.
 | `-f, --formats <list>` | Select image formats |
 | `--webp-quality <lossless\|number>` | Use lossless WebP (default) or lossy quality 1–100 |
 | `--avif-quality <number>` | Set AVIF compression quality |
+| `--jpeg-quality <number>` | Set JPEG compression quality |
 | `--full-page` | Enable full-page capture |
 | `--no-full-page` | Capture only the viewport |
 | `--existing <policy>` | Set the existing-file policy |
@@ -391,6 +445,24 @@ Only enable private network access for trusted targets.
 | `--share-session` | Share browser session state |
 | `--no-manifest` | Disable manifest generation |
 | `--allow-private-network` | Allow private network access |
+
+#### Convert options
+
+| Option | Description |
+| --- | --- |
+| `<paths...>` | Image files and/or directories |
+| `-r, --recursive` | Search subdirectories of directory inputs |
+| `-o, --output <directory>` | Set the output directory (default: `output/converted`) |
+| `-c, --config <file>` | Load a configuration file (formats, quality, output, …) |
+| `-f, --formats <list>` | Select image formats (default: `png,webp`) |
+| `--webp-quality <lossless\|number>` | Use lossless WebP (default) or lossy quality 1–100 |
+| `--avif-quality <number>` | Set AVIF compression quality |
+| `--jpeg-quality <number>` | Set JPEG compression quality |
+| `--width <px>` / `--height <px>` | Resize proportionally to at most this size |
+| `--upscale` | Allow enlarging smaller images |
+| `--existing <policy>` | Set the existing-file policy |
+| `--concurrency <number>` | Set concurrent conversions |
+| `--no-manifest` | Disable manifest generation |
 
 #### Crawling options
 

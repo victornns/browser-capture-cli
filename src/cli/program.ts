@@ -7,6 +7,7 @@ import {
   type BrowserCaptureConfig,
   capture,
   ConfigError,
+  convert,
   type CrawlScope,
   type CrawlSettings,
   type CrawlStrategy,
@@ -15,6 +16,7 @@ import {
   InputError,
   IMAGE_FORMATS,
   type ImageFormat,
+  type QualitySettings,
   type WebpQuality,
   loadConfig,
   readUrlFile,
@@ -60,6 +62,7 @@ interface CaptureCliOptions extends CommonOptions {
   formats?: ImageFormat[];
   webpQuality?: WebpQuality;
   avifQuality?: number;
+  jpegQuality?: number;
   fullPage?: boolean;
   crawl?: true;
   concurrency?: number;
@@ -71,6 +74,22 @@ interface CaptureCliOptions extends CommonOptions {
   maxJobs?: number;
   maxRunDuration?: number;
   shareSession?: true;
+}
+
+interface ConvertCliOptions {
+  config?: string;
+  output?: string;
+  formats?: ImageFormat[];
+  webpQuality?: WebpQuality;
+  avifQuality?: number;
+  jpegQuality?: number;
+  width?: number;
+  height?: number;
+  upscale?: true;
+  recursive?: true;
+  concurrency?: number;
+  existing?: ExistingFilesPolicy;
+  manifest?: boolean;
 }
 
 interface CrawlCliOptions extends CommonOptions {
@@ -114,7 +133,8 @@ export function parseViewports(value: string): ViewportInput[] {
 }
 
 export function parseFormats(value: string): ImageFormat[] {
-  const formats = splitList(value);
+  // "jpg" is accepted as an alias of "jpeg" (files are written with the .jpg extension).
+  const formats = splitList(value).map((format) => (format === 'jpg' ? 'jpeg' : format));
   for (const format of formats) {
     if (!(IMAGE_FORMATS as readonly string[]).includes(format)) {
       throw new InvalidArgumentError(
@@ -140,6 +160,13 @@ function parseQuality(value: string): number {
     throw new InvalidArgumentError('Expected an integer between 1 and 100.');
   }
   return quality;
+}
+
+function parsePositiveInt(value: string): number {
+  if (!/^\d+$/.test(value) || Number(value) < 1) {
+    throw new InvalidArgumentError('Expected a positive integer.');
+  }
+  return Number(value);
 }
 
 function parseNonNegativeInt(value: string): number {
@@ -197,17 +224,12 @@ async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO)
   const crawlSettings = crawlSettingsFromFlags(options, options.crawl);
 
   const reporter = createReporter(io.stderr);
-  const quality =
-    options.webpQuality !== undefined || options.avifQuality !== undefined
-      ? { webp: options.webpQuality, avif: options.avifQuality }
-      : undefined;
-
   const result = await capture(targets, {
     config,
     output: options.output,
     viewports: options.viewports,
     formats: options.formats,
-    quality,
+    quality: qualityFromFlags(options),
     fullPage: options.fullPage,
     crawl: crawlSettings,
     concurrency: options.concurrency,
@@ -224,6 +246,42 @@ async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO)
     onProgress: reporter.onProgress,
   });
   reporter.captureSummary(result);
+  return result.ok ? EXIT.OK : EXIT.FAILURE;
+}
+
+/** Quality settings from flags; only flags that were given are set. */
+function qualityFromFlags(options: {
+  webpQuality?: WebpQuality;
+  avifQuality?: number;
+  jpegQuality?: number;
+}): QualitySettings | undefined {
+  return options.webpQuality !== undefined ||
+    options.avifQuality !== undefined ||
+    options.jpegQuality !== undefined
+    ? { webp: options.webpQuality, avif: options.avifQuality, jpeg: options.jpegQuality }
+    : undefined;
+}
+
+async function runConvert(paths: string[], options: ConvertCliOptions, io: CliIO): Promise<number> {
+  const config = options.config ? await loadConfig(options.config) : undefined;
+  const reporter = createReporter(io.stderr);
+  const result = await convert(paths, {
+    config,
+    output: options.output,
+    formats: options.formats,
+    quality: qualityFromFlags(options),
+    resize:
+      options.width !== undefined || options.height !== undefined || options.upscale
+        ? { width: options.width, height: options.height, upscale: options.upscale }
+        : undefined,
+    recursive: options.recursive,
+    concurrency: options.concurrency,
+    existingFiles: options.existing,
+    manifest: options.manifest,
+    signal: io.signal,
+    onProgress: reporter.onConvertProgress,
+  });
+  reporter.convertSummary(result);
   return result.ok ? EXIT.OK : EXIT.FAILURE;
 }
 
@@ -324,7 +382,7 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
       )
       .option(
         '-f, --formats <list>',
-        `comma-separated formats: ${IMAGE_FORMATS.join(', ')} (default: "png,webp")`,
+        `comma-separated formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg (default: "png,webp")`,
         parseFormats
       )
       .option(
@@ -333,6 +391,7 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
         parseWebpQuality
       )
       .option('--avif-quality <n>', 'AVIF quality 1-100 (default: 80)', parseQuality)
+      .option('--jpeg-quality <n>', 'JPEG quality 1-100 (default: 90)', parseQuality)
       .option('--full-page', 'capture the full scrollable page (default)')
       .option('--no-full-page', 'capture only the viewport')
       .option('--crawl', 'crawl each URL and capture the discovered pages')
@@ -372,6 +431,51 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
   ).action(async (urls: string[], options: CaptureCliOptions) => {
     setExitCode(await runCapture(urls, options, io));
   });
+
+  program
+    .command('convert')
+    .description('convert existing PNG, WebP and AVIF images, without opening a browser')
+    .argument('<paths...>', 'image files and/or directories')
+    .option('-r, --recursive', 'search subdirectories of directory inputs')
+    .option(
+      '-o, --output <dir>',
+      'output directory (default: "output/converted"); directories keep their structure'
+    )
+    .option('-c, --config <file>', 'configuration file (formats, quality, output, ...)')
+    .option(
+      '-f, --formats <list>',
+      `comma-separated formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg (default: "png,webp")`,
+      parseFormats
+    )
+    .option(
+      '--webp-quality <n>',
+      'WebP quality: "lossless" or 1-100 (default: lossless)',
+      parseWebpQuality
+    )
+    .option('--avif-quality <n>', 'AVIF quality 1-100 (default: 80)', parseQuality)
+    .option('--jpeg-quality <n>', 'JPEG quality 1-100 (default: 90)', parseQuality)
+    .option(
+      '--width <px>',
+      'resize to at most this width, keeping proportions (default: original)',
+      parsePositiveInt
+    )
+    .option(
+      '--height <px>',
+      'resize to at most this height, keeping proportions (default: original)',
+      parsePositiveInt
+    )
+    .option('--upscale', 'allow enlarging images smaller than --width/--height (default: never)')
+    .option('--concurrency <n>', 'images converted in parallel (default: 2)', parseNonNegativeInt)
+    .option(
+      '--existing <policy>',
+      'existing files: skip, overwrite or error (default: skip)',
+      parseChoice(['skip', 'overwrite', 'error'] as const)
+    )
+    .option('--manifest', 'write a run manifest (default)')
+    .option('--no-manifest', 'do not write a run manifest')
+    .action(async (paths: string[], options: ConvertCliOptions) => {
+      setExitCode(await runConvert(paths, options, io));
+    });
 
   addCommonOptions(
     program

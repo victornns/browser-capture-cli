@@ -8,7 +8,11 @@ import { embedPngXmp, fingerprintXmp, readFingerprint } from '../../src/screensh
 import { type CapturedImage, readPngSize } from '../../src/screenshot/image.js';
 import { symlinkOrSkip } from '../helpers/files.js';
 
-const QUALITY: { webp: number | 'lossless'; avif: number } = { webp: 'lossless', avif: 80 };
+const QUALITY: { webp: number | 'lossless'; avif: number; jpeg: number } = {
+  webp: 'lossless',
+  avif: 80,
+  jpeg: 90,
+};
 const MAX_PIXELS = 50_000_000;
 
 async function pngImage(width: number, height: number): Promise<CapturedImage> {

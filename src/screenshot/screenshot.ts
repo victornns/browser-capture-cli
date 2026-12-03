@@ -15,9 +15,9 @@ import {
   toOperationError,
 } from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
-import { ensureOutputDirectory, existingFileSize, resolveOutputPath } from '../security/output.js';
-import { exportImage, type FileResult, fileExistsError, type PlannedFile } from './export.js';
-import { captureFingerprint, readFingerprint } from './fingerprint.js';
+import { ensureOutputDirectory, resolveOutputPath } from '../security/output.js';
+import { checkExisting, exportImage, type FileResult, type PlannedFile } from './export.js';
+import { captureFingerprint } from './fingerprint.js';
 import { type CapturedImage, captureImage } from './image.js';
 import type { OutputPlan } from './naming.js';
 import { waitUntilReady } from './readiness.js';
@@ -182,26 +182,14 @@ export async function takeScreenshot(
   for (const file of planned) {
     const { fingerprint: _fingerprint, ...fields } = file;
     const common = { url, viewport: viewport.name, ...fields };
-    try {
-      const size = await existingFileSize(file.path);
-      if (size === undefined || options.existingFiles === 'overwrite') {
-        toWrite.push(file);
-      } else if (options.existingFiles === 'skip') {
-        if ((await readFingerprint(file.path, file.format)) === file.fingerprint) {
-          settled.push({ ...common, status: 'skipped', reason: 'exists', bytes: size });
-        } else {
-          stale.add(file);
-          toWrite.push(file);
-        }
-      } else {
-        settled.push({ ...common, status: 'failed', error: fileExistsError(file.relativePath) });
-      }
-    } catch (error) {
-      settled.push({
-        ...common,
-        status: 'failed',
-        error: toOperationError(error, 'OUTPUT_PATH_REJECTED'),
-      });
+    const state = await checkExisting(file, options.existingFiles);
+    if (state.action === 'write') {
+      if (state.stale) stale.add(file);
+      toWrite.push(file);
+    } else if (state.action === 'skip') {
+      settled.push({ ...common, status: 'skipped', reason: 'exists', bytes: state.bytes });
+    } else {
+      settled.push({ ...common, status: 'failed', error: state.error });
     }
   }
 
