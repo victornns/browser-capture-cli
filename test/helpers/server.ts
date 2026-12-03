@@ -20,7 +20,7 @@ export interface TestServer {
   url(path?: string): string;
   /** Request paths received, in order (`host + path` is in `requests`). */
   hits: string[];
-  requests: Array<{ host: string; path: string; userAgent: string }>;
+  requests: Array<{ host: string; path: string; userAgent: string; cookie: string }>;
   /** Highest number of simultaneous requests for HTML documents seen so far. */
   maxInFlight: number;
   resetStats(): void;
@@ -34,7 +34,7 @@ export function html(title: string, body = ''): string {
 /** Starts an HTTP server on 127.0.0.1 with a random port. Unknown paths return 404. */
 export async function startServer(routes: Record<string, Route>): Promise<TestServer> {
   const hits: string[] = [];
-  const requests: Array<{ host: string; path: string; userAgent: string }> = [];
+  const requests: Array<{ host: string; path: string; userAgent: string; cookie: string }> = [];
   let origin = '';
   let inFlight = 0;
   const stats = { maxInFlight: 0 };
@@ -46,6 +46,7 @@ export async function startServer(routes: Record<string, Route>): Promise<TestSe
       host: req.headers.host ?? '',
       path,
       userAgent: req.headers['user-agent'] ?? '',
+      cookie: req.headers.cookie ?? '',
     });
 
     const route = routes[path];

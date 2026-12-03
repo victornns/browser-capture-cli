@@ -1,11 +1,23 @@
 import type { BrowserContext } from 'puppeteer';
-import { navigate, type PageDiagnostics, preparePage } from '../browser/page.js';
+import {
+  assertHtmlDocument,
+  isDownloadAbort,
+  navigate,
+  type PageDiagnostics,
+  preparePage,
+} from '../browser/page.js';
 import { withPage } from '../browser/session.js';
 import type { ExistingFilesPolicy, ResolvedTargetSettings, Viewport } from '../config/types.js';
-import { type CaptureWarning, type OperationError, toOperationError } from '../errors.js';
+import {
+  BrowserCaptureError,
+  type CaptureWarning,
+  type OperationError,
+  toOperationError,
+} from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
 import { ensureOutputDirectory, existingFileSize, resolveOutputPath } from '../security/output.js';
 import { exportImage, type FileResult, fileExistsError, type PlannedFile } from './export.js';
+import { captureFingerprint, readFingerprint } from './fingerprint.js';
 import { type CapturedImage, captureImage } from './image.js';
 import type { OutputPlan } from './naming.js';
 import { waitUntilReady } from './readiness.js';
@@ -29,7 +41,7 @@ interface ScreenshotBase {
 
 export interface ScreenshotSuccess extends ScreenshotBase {
   ok: true;
-  /** Captured; every requested file was written (or already existed with `skip`). */
+  /** Captured; every requested file was written (or already up to date with `skip`). */
   status: 'success';
   /** Path of the first file (in `formats` order). */
   path: string;
@@ -38,7 +50,10 @@ export interface ScreenshotSuccess extends ScreenshotBase {
   height: number;
 }
 
-/** Every requested file already existed (`existingFiles: 'skip'`): nothing was captured. */
+/**
+ * Every requested file already existed with the same capture settings
+ * (`existingFiles: 'skip'`): nothing was captured.
+ */
 export interface ScreenshotSkipped extends ScreenshotBase {
   ok: true;
   status: 'skipped';
@@ -51,7 +66,8 @@ export interface ScreenshotFailure extends ScreenshotBase {
   ok: false;
   /**
    * `partial`: some files written, others failed. `failed`: nothing written.
-   * `cancelled`: not run or interrupted (fail-fast or run time limit).
+   * `cancelled`: not run or interrupted (abort, fail-fast or run time limit); files written
+   * before the interruption are reported as `success`, the others as failed (`CANCELLED`).
    */
   status: 'partial' | 'failed' | 'cancelled';
   error: OperationError;
@@ -73,6 +89,21 @@ export interface TakeScreenshotOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * Thrown by {@link takeScreenshot} when its signal aborts. Carries the files that were
+ * settled before the interruption (kept, written or failed) so they are not misreported.
+ */
+export class CaptureInterruptedError extends Error {
+  constructor(
+    readonly files: FileResult[],
+    readonly attempts: number,
+    readonly reason: unknown
+  ) {
+    super('Capture interrupted');
+    this.name = 'CaptureInterruptedError';
+  }
+}
+
 function combinedError(failures: FileResult[]): OperationError {
   const errors = failures.flatMap((f) => (f.status === 'failed' ? [f.error] : []));
   const code = errors.every((e) => e.code === errors[0]?.code) ? errors[0]!.code : 'EXPORT_FAILED';
@@ -82,7 +113,8 @@ function combinedError(failures: FileResult[]): OperationError {
 /**
  * One capture attempt for a URL × viewport: checks existing files, captures once (PNG in
  * memory) and exports the formats that still need writing. Never throws for page, file or
- * export problems (they are returned); rethrows when `signal` aborts.
+ * export problems (they are returned); throws {@link CaptureInterruptedError} when `signal`
+ * aborts.
  */
 export async function takeScreenshot(
   context: BrowserContext,
@@ -137,6 +169,7 @@ export async function takeScreenshot(
         format,
         relativePath,
         path: resolveOutputPath(options.outputDir, relativePath),
+        fingerprint: captureFingerprint(url, viewport, settings, format),
       });
     }
     await ensureOutputDirectory(options.outputDir, plan.directory);
@@ -145,14 +178,21 @@ export async function takeScreenshot(
   }
 
   const toWrite: PlannedFile[] = [];
+  const stale = new Set<PlannedFile>(); // existing files produced with other settings
   for (const file of planned) {
-    const common = { url, viewport: viewport.name, ...file };
+    const { fingerprint: _fingerprint, ...fields } = file;
+    const common = { url, viewport: viewport.name, ...fields };
     try {
       const size = await existingFileSize(file.path);
       if (size === undefined || options.existingFiles === 'overwrite') {
         toWrite.push(file);
       } else if (options.existingFiles === 'skip') {
-        settled.push({ ...common, status: 'skipped', reason: 'exists', bytes: size });
+        if ((await readFingerprint(file.path, file.format)) === file.fingerprint) {
+          settled.push({ ...common, status: 'skipped', reason: 'exists', bytes: size });
+        } else {
+          stale.add(file);
+          toWrite.push(file);
+        }
       } else {
         settled.push({ ...common, status: 'failed', error: fileExistsError(file.relativePath) });
       }
@@ -190,19 +230,30 @@ export async function takeScreenshot(
           viewport,
           colorScheme: settings.colorScheme,
         });
-        await navigate(page, url, diagnostics, 'load');
+        let response;
+        try {
+          response = await navigate(page, url, diagnostics, 'load');
+        } catch (error) {
+          if (!isDownloadAbort(error)) throw error;
+          throw new BrowserCaptureError(
+            'The URL starts a download instead of rendering an HTML page',
+            'UNSUPPORTED_CONTENT_TYPE',
+            { cause: error }
+          );
+        }
         finalUrl = page.url();
+        await assertHtmlDocument(page, response);
         await waitUntilReady(page, settings, viewport, { signal, warn });
         return captureImage(page, viewport, settings, warn);
       },
       signal
     );
   } catch (error) {
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw new CaptureInterruptedError(settled, attempts, signal.reason);
     const failure = toOperationError(error, 'CAPTURE_FAILED');
     const files = ordered([
       ...settled,
-      ...toWrite.map((file): FileResult => ({
+      ...toWrite.map(({ fingerprint: _fingerprint, ...file }): FileResult => ({
         url,
         viewport: viewport.name,
         ...file,
@@ -220,11 +271,14 @@ export async function takeScreenshot(
     files: toWrite,
     quality: settings.quality,
     maxPixels: settings.limits.maxPixels,
-    existingFiles: options.existingFiles,
+    policy: (file) => (stale.has(file) ? 'overwrite' : options.existingFiles),
     signal,
   });
+  if (exported.aborted) {
+    throw new CaptureInterruptedError([...settled, ...exported.files], attempts, signal?.reason);
+  }
 
-  const files = ordered([...settled, ...exported]);
+  const files = ordered([...settled, ...exported.files]);
   const dimensions = { width: image.width, height: image.height };
   const failures = files.filter((f) => f.status === 'failed');
   const firstKept = files.find((f) => f.status !== 'failed');

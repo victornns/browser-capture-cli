@@ -6,10 +6,12 @@ src/
 ├── errors.ts           Error classes and operation error codes
 ├── api/                capture(), crawl(), run preparation, job queue, retries, manifest, result types
 ├── config/             types, Zod schemas + defineConfig, defaults, merge/precedence, viewports, config loading
-├── security/           URL validation, network policy (private ranges, DNS), pinned-DNS HTTP fetch, output confinement
-├── browser/            Browser/context/page lifecycle, page setup (UA, viewport, emulation), interception
+├── security/           URL validation, network policy (private ranges, DNS), policy proxy, pinned-DNS HTTP fetch,
+│                       output confinement, redaction
+├── browser/            Browser session (contexts, proxy), page setup (UA, viewport, emulation), interception,
+│                       document validation
 ├── crawler/            BFS crawler, frontier, robots.txt, sitemaps, URL normalization/scope/filters
-├── screenshot/         readiness → single PNG capture → format export (sharp), output naming
+├── screenshot/         readiness → single PNG capture → format export (sharp), fingerprints, output naming
 ├── input/              URL list files
 └── cli/                Commander program, terminal reporter, executable entrypoint
 ```
@@ -20,21 +22,29 @@ src/
 capture(targets, options)
   └─ prepareRun            validate options/config (Zod) → resolve settings per URL
   │                        → validate URL → network policy pre-check   (no browser yet)
-  └─ withSession           launch (or borrow) browser → isolated BrowserContext
-       ├─ crawlTargets     per target with crawl enabled → crawlFrom (see below); pages deduplicated
-       │                   across targets by final URL
+  └─ withSession           launch (or borrow) browser; policy proxy started on first use
+       ├─ crawlTargets     per target with crawl enabled, each in its own context → crawlFrom (see below);
+       │                   pages deduplicated across targets by final URL
        ├─ plan jobs        page × viewport (≤ maxJobs) → OutputRegistry.plan (deterministic paths)
-       └─ runQueue         `concurrency` workers; per job: takeScreenshot (+ retries for transient errors)
-     finally: close pages → context → browser (only if owned)
+       └─ runQueue         `concurrency` workers; per job attempt: fresh context (or the shared one with
+                           `shareSession`) → takeScreenshot; retries for transient errors
+     finally: close pages → contexts → browser (only if owned) → proxy
   └─ manifest            <output>/_manifests/<runId>.json (also on fail-fast, time limit, abort)
 ```
 
-- **Stops**: a user `signal` aborts everything (context closed) and rejects. Fail-fast and `maxRunDuration` use an
+- **Contexts** (`browser/session.ts`): `Session.withContext()` opens a context per job attempt and per crawled
+  target and closes it afterwards; `openContext()` (shared session) lives until the session ends. Contexts deny
+  downloads; without `allowPrivateNetwork` they use the policy proxy (`proxyServer`, `<-loopback>` bypass rule).
+
+- **Stops**: a user `signal` aborts everything (contexts closed) and rejects. Fail-fast and `maxRunDuration` use an
   internal controller: jobs in flight are interrupted (`withPage` closes their page), queued jobs are not started,
-  both become `cancelled`, and `capture()` resolves with `run.stopReason`.
+  both become `cancelled`, and `capture()` resolves with `run.stopReason`. An interrupted job throws
+  `CaptureInterruptedError` with the files settled so far, so files already written stay `success` in the
+  cancelled outcome. The crawler gets the internal signal as `stopSignal` and returns its partial result
+  (`stopReason: 'interrupted'`).
 - **Order**: outcomes are stored by job index; events report completion order with `jobIndex`.
-- **Retries** (`api/retry.ts`): only `NAVIGATION_FAILED`/`CAPTURE_FAILED` with transient causes; exponential
-  backoff (factor 2, max. 30 s), interruptible.
+- **Retries** (`api/retry.ts`): `NAVIGATION_FAILED`/`CAPTURE_FAILED` with transient causes and `HTTP_ERROR` with
+  status 408/429/500/502/503/504; exponential backoff (factor 2, max. 30 s), interruptible.
 
 `crawl()` uses the same preparation and session, without screenshots.
 
@@ -42,23 +52,33 @@ capture(targets, options)
 
 ```
 takeScreenshot(url, viewport, plan)
-  resolve planned paths, create directories, apply existingFiles (all present + skip → no navigation)
+  resolve planned paths + capture fingerprint per format, create directories,
+  apply existingFiles (skip: reuse only files whose embedded fingerprint matches; all up to date → no navigation)
   withPage
     preparePage      UA (device UA > override > installed Chromium without "Headless"),
-                     viewport (+ isMobile/hasTouch for devices), color scheme, interception + policy
-    navigate         waitUntil "load"
+                     viewport (+ isMobile/hasTouch for devices), color scheme, bypass service workers,
+                     interception + policy
+    navigate         waitUntil "load"; downloads → UNSUPPORTED_CONTENT_TYPE
+    assertHtmlDocument  2xx (else HTTP_ERROR with status) and HTML content type
     waitUntilReady   network idle (soft) → hide CSS → waitForSelector (hard) → autoScroll
                      → removeSelectors → fonts → images → layout stability → delay
     captureImage     ONE PNG buffer: viewport, or full page clipped to limits (no viewport resize)
   page closed
-  exportImage        per missing format: png = buffer as-is, webp/avif = sharp(buffer) → atomic commit
+  exportImage        per missing format: png = buffer + XMP iTXt chunk, webp/avif = sharp(buffer).withXmp()
+                     → atomic commit (stale files under skip are replaced); stops between files on abort
 ```
 
-- **Hard failures** (returned, not thrown): `NAVIGATION_FAILED`, `BLOCKED_URL`, `SELECTOR_TIMEOUT`,
-  `CAPTURE_FAILED` (incl. invalid PNG), `EXPORT_FAILED` / `OUTPUT_PATH_REJECTED` (per file).
+- **Fingerprints** (`screenshot/fingerprint.ts`): SHA-256 of URL, viewport/emulation, user agent, rendering
+  options, limits, network policy, format and its quality, plus a render version. Embedded as XMP; read back by
+  scanning the file head (PNG) or file (WebP/AVIF) without decoding.
+
+- **Hard failures** (returned, not thrown): `NAVIGATION_FAILED`, `BLOCKED_URL`, `HTTP_ERROR`,
+  `UNSUPPORTED_CONTENT_TYPE`, `SELECTOR_TIMEOUT`, `CAPTURE_FAILED` (incl. invalid PNG), `EXPORT_FAILED` /
+  `OUTPUT_PATH_REJECTED` / `FILE_EXISTS` (per file).
 - **Warnings**: recoverable readiness/limit conditions; the capture still counts as successful.
 - **Status**: `success` (captured; all files written or kept), `skipped` (all files existed, no navigation),
-  `partial` (some files failed), `failed` (nothing written), `cancelled` (stop/time limit).
+  `partial` (some files failed), `failed` (nothing written), `cancelled` (abort/stop/time limit; files written
+  before the interruption are reported).
 - **Output** (`screenshot/naming.ts`, `security/output.ts`): `<host>/<path>/<variant>.<format>`; lossy URL
   representations get `~<sha256-10>`; the existing-files policy is checked before navigating and again at commit
   (temp file + rename for `overwrite`, hard link / exclusive copy otherwise); directories are created level by level
@@ -66,8 +86,8 @@ takeScreenshot(url, viewport, plan)
 - **Limits** (`config/viewports.ts`): viewports are validated against `maxHeight`/`maxPixels` and the 16383 px
   WebP/AVIF width limit at resolution time; full-page height is clipped to `maxCssHeight()`; auto-scroll stops at that
   height or `scrollTimeout`; readiness waits share `readyTimeout`.
-- **Abort**: checked between steps; waits use `signal`; the session closes the context on abort. An aborted capture
-  rethrows instead of being recorded as a failure.
+- **Abort**: checked between steps; waits use `signal`; the session closes the contexts on abort. An aborted capture
+  throws `CaptureInterruptedError` instead of being recorded as a failure.
 - The crawler keeps its own page setup: `networkidle2` navigation and font/media blocking (link discovery only).
 
 ## Crawler (`crawler/`)
@@ -80,7 +100,8 @@ crawlFrom(target, settings)                       deadline = start + maxDuration
   discoverSitemaps (sitemap/auto)  robots Sitemap lines + `sitemaps` (or guessed /sitemap.xml);
                                    indexes, gzip, text; bounded files/depth/entries/bytes/time
   loop: dequeue (FIFO) → delay → visit → record → queue links (depth < maxDepth, not for `sitemap`)
-  stop: queue empty (completed) | maxPages valid pages (max-pages) | deadline (max-duration) | abort (throws)
+  stop: queue empty (completed) | maxPages valid pages (max-pages) | deadline (max-duration)
+        | stopSignal (interrupted, partial result) | abort (throws)
 ```
 
 - **consider(url)**: http(s) only → `normalizeUrl` → seen? (each URL considered once) → depth → scope → path
@@ -104,20 +125,38 @@ crawlFrom(target, settings)                       deadline = start + maxDuration
 - **Results over exceptions.** Per-URL failures are returned with an error code; only invalid configuration,
   missing input and browser launch failures throw.
 - **Single source of defaults** in `config/defaults.ts`; precedence is implemented once in `config/resolve.ts`.
-- **CLI = API consumer.** `src/cli` imports only from `src/index.ts`.
+- **CLI = API consumer.** `src/cli` uses the library through `src/index.ts` (plus the internal redaction helper
+  for its terminal output).
 
 ## Network policy
 
-`security/network.ts` checks every request intercepted by Puppeteer (main frame, redirect hops, subresources,
-iframes) and target URLs before launch. Non-web protocols are always blocked (`data:`, `blob:`, `about:` are allowed
-for subresources). Without `allowPrivateNetwork`, hosts are resolved and rejected when any address is private or
-reserved; unresolvable hosts are rejected (fail closed). Results are cached per run.
+Three layers (details and residual risks in [SECURITY.md](SECURITY.md)):
 
-Known limits: DNS rebinding between the policy lookup and Chromium's own resolution is not prevented (robots.txt and
-sitemap requests are protected by the pinned lookup), and requests that bypass request interception (e.g.
-WebSocket/WebRTC, service workers) are not covered by the policy.
+1. `security/network.ts` (`NetworkGuard`): target URLs before launch and every request intercepted by Puppeteer
+   (main frame, redirect hops, subresources, iframes). Non-web protocols are blocked (`data:`, `blob:`, `about:`
+   are allowed for subresources). Without `allowPrivateNetwork`, hosts are resolved and rejected when any address
+   is private or reserved; unresolvable hosts are rejected (fail closed). Decisions are cached per run.
+2. `security/proxy.ts` (policy proxy): a per-session HTTP proxy on `127.0.0.1` used by every context without
+   `allowPrivateNetwork`. `CONNECT` tunnels (HTTPS, WSS, WS) and plain HTTP requests are resolved, checked and
+   connected to the checked address: this covers DNS rebinding, WebSockets, workers and service workers. Refusals
+   are `403`; upstream failures `502` (or a tunnel failure, which is treated as transient).
+3. `security/http.ts`: robots.txt and sitemaps over Node http(s) with a pinned lookup.
 
-## Package
+Chromium is launched with `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` (`ENFORCED_BROWSER_ARGS`),
+and pages bypass service workers so interception sees their requests.
+
+## Sensitive data
+
+`security/redact.ts` removes credentials and sensitive query values from URLs, also inside free text (Chromium
+error messages), and replaces the output root with `<output>`. The manifest (schema version 2) applies it to every
+URL, error and warning and stores only relative paths; the CLI reporter applies it to its output.
+
+## Package and CI
 
 ESM-only (`"type": "module"`), `exports["."]` → `dist/index.js` + `dist/index.d.ts`, single bin
-`browser-capture` → `dist/cli/main.js`. On Node.js 24, CommonJS consumers can `require()` the package.
+`browser-capture` → `dist/cli/main.js`. On Node.js 24, CommonJS consumers can `require()` the package. The tarball
+contains `dist/`, `README.md`, `CHANGELOG.md`, `LICENSE` and `package.json` only; `scripts/validate-package.mjs` checks it in a
+clean consumer project (ESM, CJS, TypeScript ESM/CJS with `skipLibCheck: false`, CLI, real capture).
+
+`.github/workflows/ci.yml` runs type check, lint, format check, tests (real Chromium and Sharp), build and package
+validation on Ubuntu, macOS and Windows with Node.js 24, plus `npm audit`.

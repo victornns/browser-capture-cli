@@ -1,5 +1,5 @@
 /**
- * browser-capture public API.
+ * Browser Capture public API.
  */
 
 export { capture } from './api/capture.js';

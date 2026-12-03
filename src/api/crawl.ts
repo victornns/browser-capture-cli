@@ -19,7 +19,7 @@ export async function crawl(
   if (run.targets.length > 0) {
     report = await withSession(
       { browser: options.browser, settings: run.runSettings.browser, signal: options.signal },
-      (context) => crawlTargets(run.targets, run, context, options.signal)
+      (session) => crawlTargets(run.targets, run, session, { signal: options.signal })
     );
   }
 

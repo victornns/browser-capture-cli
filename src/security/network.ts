@@ -10,6 +10,10 @@ import { ALLOWED_PROTOCOLS } from './url.js';
  * By default, requests to loopback, private, link-local, CGNAT, multicast and other
  * reserved addresses are blocked, including hostnames that resolve to them.
  * `allowPrivateNetwork: true` disables the address checks (protocol checks still apply).
+ *
+ * This guard runs in request interception (early, with diagnostics). The connection-time
+ * enforcement that also covers DNS rebinding, WebSockets and service workers is the policy
+ * proxy (`proxy.ts`); robots.txt and sitemap requests use a pinned lookup (`http.ts`).
  */
 
 const PRIVATE_RANGES = new BlockList();
@@ -21,19 +25,29 @@ for (const [network, prefix] of [
   ['169.254.0.0', 16], // link-local (incl. cloud metadata endpoints)
   ['172.16.0.0', 12], // private
   ['192.0.0.0', 24], // IETF protocol assignments
+  ['192.0.2.0', 24], // documentation
+  ['192.88.99.0', 24], // 6to4 relay anycast (deprecated)
   ['192.168.0.0', 16], // private
   ['198.18.0.0', 15], // benchmarking
+  ['198.51.100.0', 24], // documentation
+  ['203.0.113.0', 24], // documentation
   ['224.0.0.0', 4], // multicast
   ['240.0.0.0', 4], // reserved, incl. broadcast
 ] as const) {
   PRIVATE_RANGES.addSubnet(network, prefix, 'ipv4');
 }
 for (const [network, prefix] of [
-  ['::', 128], // unspecified
-  ['::1', 128], // loopback
-  // IPv4-mapped addresses (::ffff:a.b.c.d) are matched against the IPv4 rules by BlockList.
+  // Unspecified, loopback and IPv4-compatible (::a.b.c.d) addresses. IPv4-mapped addresses
+  // (::ffff:a.b.c.d) are matched against the IPv4 rules by BlockList.
+  ['::', 96],
+  ['64:ff9b::', 96], // NAT64 (embeds an IPv4 address)
+  ['64:ff9b:1::', 48], // local-use NAT64
+  ['100::', 64], // discard-only
+  ['2001:db8::', 32], // documentation
+  ['2002::', 16], // 6to4 (embeds an IPv4 address)
   ['fc00::', 7], // unique local
   ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local (deprecated)
   ['ff00::', 8], // multicast
 ] as const) {
   PRIVATE_RANGES.addSubnet(network, prefix, 'ipv6');

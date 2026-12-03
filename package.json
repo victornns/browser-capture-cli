@@ -1,7 +1,7 @@
 {
-  "name": "browser-capture-cli",
+  "name": "browser-capture",
   "version": "1.0.0",
-  "description": "Crawl websites and capture full-page screenshots with Puppeteer. Library-first, zero-config, secure by default.",
+  "description": "Browser Capture: crawl websites and capture full-page screenshots (PNG, WebP, AVIF) with Puppeteer. Library-first, zero-config, secure by default.",
   "type": "module",
   "exports": {
     ".": {
@@ -13,34 +13,53 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "browser-capture": "./dist/cli/main.js"
+    "browser-capture": "dist/cli/main.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json --watch",
-    "clean": "rm -rf dist",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "format": "prettier --write \"{src,test}/**/*.ts\" \"*.{mts,mjs}\"",
-    "format:check": "prettier --check \"{src,test}/**/*.ts\" \"*.{mts,mjs}\"",
+    "format": "prettier --write \"{src,test}/**/*.ts\" \"scripts/*.mjs\" \"*.{mts,mjs}\"",
+    "format:check": "prettier --check \"{src,test}/**/*.ts\" \"scripts/*.mjs\" \"*.{mts,mjs}\"",
     "test": "vitest run",
     "test:watch": "vitest",
+    "validate:package": "node scripts/validate-package.mjs",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
     "cli": "tsx src/cli/main.ts",
     "prepack": "npm run build"
   },
   "keywords": [
-    "puppeteer",
     "screenshot",
+    "screenshots",
+    "full-page-screenshot",
+    "puppeteer",
+    "chromium",
+    "headless",
     "crawler",
-    "automation",
+    "sitemap",
+    "webp",
+    "avif",
+    "responsive",
+    "visual-testing",
     "cli"
   ],
-  "author": "",
+  "author": "Victor Nascimento",
   "license": "MIT",
+  "homepage": "https://github.com/victornns/browser-capture-cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/victornns/browser-capture-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/victornns/browser-capture-cli/issues"
+  },
   "dependencies": {
     "commander": "^15.1.0",
     "puppeteer": "^25.19.0",

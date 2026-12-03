@@ -379,15 +379,16 @@ describe('CLI', () => {
 
   describe('executable entrypoint', () => {
     it('runs through src/cli/main.ts with process exit codes', async () => {
-      const tsx = path.join(ROOT, 'node_modules', '.bin', 'tsx');
+      // Node + the tsx CLI script (no .bin shim, which is a .cmd file on Windows).
+      const tsx = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
       const main = path.join(ROOT, 'src', 'cli', 'main.ts');
+      const node = (args: string[]) =>
+        execFileAsync(process.execPath, [tsx, main, ...args], { cwd: dir });
 
-      const help = await execFileAsync(tsx, [main, '--help'], { cwd: dir });
+      const help = await node(['--help']);
       expect(help.stdout).toContain('Usage: browser-capture');
 
-      const failure = await execFileAsync(tsx, [main, 'capture'], { cwd: dir }).catch(
-        (e: { code: number; stderr: string }) => e
-      );
+      const failure = await node(['capture']).catch((e: { code: number; stderr: string }) => e);
       expect((failure as { code: number }).code).toBe(2);
     });
   });

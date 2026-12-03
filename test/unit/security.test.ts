@@ -11,6 +11,7 @@ import {
   resolveOutputPath,
 } from '../../src/security/output.js';
 import { validateTargetUrl } from '../../src/security/url.js';
+import { symlinkOrSkip } from '../helpers/files.js';
 
 const BLOCK = { allowPrivateNetwork: false };
 const ALLOW_PRIVATE = { allowPrivateNetwork: true };
@@ -63,6 +64,14 @@ describe('isPrivateAddress', () => {
     'fd00::1',
     'fe80::1',
     'ff02::1',
+    '::127.0.0.1', // IPv4-compatible
+    '64:ff9b::a00:1', // NAT64 of 10.0.0.1
+    '2002:a00:1::1', // 6to4 of 10.0.0.1
+    '2001:db8::1',
+    'fec0::1',
+    '192.0.2.1',
+    '198.51.100.7',
+    '203.0.113.9',
     '::ffff:127.0.0.1',
     '::ffff:7f00:1',
   ])('blocks %s', (address) => {
@@ -188,13 +197,14 @@ describe('output confinement and safe writes', () => {
     expect(() => resolveOutputPath(dir, relative)).toThrow(BrowserCaptureError);
   });
 
-  it('creates nested directories and rejects symbolic links along the path', async () => {
+  it('creates nested directories and rejects symbolic links along the path', async (ctx) => {
     await ensureOutputDirectory(dir, ['example.com', 'docs']);
     expect(fs.statSync(path.join(dir, 'example.com', 'docs')).isDirectory()).toBe(true);
 
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-outside-'));
     try {
-      fs.symlinkSync(outside, path.join(dir, 'evil.com'));
+      // A junction on Windows (no privilege needed); a plain symlink elsewhere.
+      symlinkOrSkip(outside, path.join(dir, 'evil.com'), ctx, 'junction');
       await expect(ensureOutputDirectory(dir, ['evil.com', 'x'])).rejects.toMatchObject({
         code: 'OUTPUT_PATH_REJECTED',
       });
@@ -210,7 +220,11 @@ describe('output confinement and safe writes', () => {
     expect(await commitFile(file, Buffer.from('two'), 'skip')).toBe('exists');
     expect(await commitFile(file, Buffer.from('two'), 'error')).toBe('exists');
     expect(fs.readFileSync(file, 'utf8')).toBe('one');
-    expect(await commitFile(file, Buffer.from('three'), 'overwrite')).toBe('written');
+    expect(await commitFile(file, Buffer.from('three'), 'overwrite')).toBe('replaced');
+    expect(await commitFile(path.join(dir, 'b.png'), Buffer.from('b'), 'overwrite')).toBe(
+      'written'
+    );
+    fs.rmSync(path.join(dir, 'b.png'));
     expect(fs.readFileSync(file, 'utf8')).toBe('three');
     // No temporary files are left behind.
     expect(fs.readdirSync(dir)).toEqual(['a.png']);
@@ -226,11 +240,11 @@ describe('output confinement and safe writes', () => {
     expect(fs.readdirSync(dir)).toEqual(['race.png']);
   });
 
-  it('refuses to use or replace symbolic links', async () => {
+  it('refuses to use or replace symbolic links', async (ctx) => {
     const outside = path.join(os.tmpdir(), `bc-outside-${process.pid}.png`);
     fs.writeFileSync(outside, 'outside');
     try {
-      fs.symlinkSync(outside, path.join(dir, 'link.png'));
+      symlinkOrSkip(outside, path.join(dir, 'link.png'), ctx);
       await expect(existingFileSize(path.join(dir, 'link.png'))).rejects.toMatchObject({
         code: 'OUTPUT_PATH_REJECTED',
       });

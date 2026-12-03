@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import * as path from 'node:path';
 import { MANIFEST_DIR } from '../config/defaults.js';
 import type { ResolvedRunSettings, ResolvedTargetSettings, Viewport } from '../config/types.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, type OperationError } from '../errors.js';
 import { commitFile, ensureOutputDirectory } from '../security/output.js';
+import { redactText, redactUrl } from '../security/redact.js';
 import { VERSION } from '../version.js';
 import type { PreparedTarget } from './run.js';
 import type { CaptureResult } from './types.js';
@@ -11,11 +12,12 @@ import type { CaptureResult } from './types.js';
 /**
  * One JSON manifest per `capture()` run: `<output>/_manifests/<runId>.json`.
  * Never overwrites (atomic exclusive commit). Contains effective, non-sensitive settings
- * and per-file results with paths relative to the output root. URLs are redacted
- * (sensitive query parameter values); no headers, credentials or runtime objects.
+ * and per-file results with paths relative to the output root (no absolute paths). URLs,
+ * also inside error and warning messages, are redacted (credentials and sensitive query
+ * parameter values); no headers, user agents, browser arguments or runtime objects.
  */
 
-export const MANIFEST_SCHEMA_VERSION = 1;
+export const MANIFEST_SCHEMA_VERSION = 2;
 
 export type ManifestStatus = 'completed' | 'fail-fast' | 'max-run-duration' | 'aborted' | 'failed';
 
@@ -25,28 +27,7 @@ export function createRunId(date: Date): string {
   return `${stamp}-${randomBytes(3).toString('hex')}`;
 }
 
-const SENSITIVE_PARAM =
-  /^(.*[_-])?(token|secret|password|passwd|pwd|pass|api[_-]?key|apikey|key|auth|authorization|signature|sig|session|sessionid|sid|credential|credentials|code|jwt|access[_-]?token)$/i;
-
-/** Redacts values of sensitive query parameters (and any credentials) in a URL. */
-export function redactUrl(value: string): string {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return value;
-  }
-  url.username = '';
-  url.password = '';
-  if (url.search) {
-    const params = [...url.searchParams].map(([name, v]) => [
-      name,
-      SENSITIVE_PARAM.test(name) ? 'REDACTED' : v,
-    ]);
-    url.search = new URLSearchParams(params).toString();
-  }
-  return url.toString();
-}
+export { redactUrl };
 
 function targetSettingsSummary(settings: ResolvedTargetSettings) {
   return {
@@ -74,7 +55,6 @@ function targetSettingsSummary(settings: ResolvedTargetSettings) {
 
 function runSettingsSummary(settings: ResolvedRunSettings) {
   return {
-    output: settings.output,
     concurrency: settings.concurrency,
     retries: settings.retries,
     retryDelay: settings.retryDelay,
@@ -82,6 +62,7 @@ function runSettingsSummary(settings: ResolvedRunSettings) {
     failFast: settings.failFast,
     maxJobs: settings.maxJobs,
     maxRunDuration: settings.maxRunDuration,
+    shareSession: settings.shareSession,
     // Browser arguments and executable paths may contain secrets (e.g. proxy credentials).
     browser: {
       headless: settings.browser.headless,
@@ -109,23 +90,24 @@ export interface ManifestInput {
 
 export function buildManifest(input: ManifestInput) {
   const { result } = input;
-  const relative = (file: string) => file.split(path.sep).join('/');
+  const text = (message: string) => redactText(message, result.outputDir);
+  const error = (e: OperationError) => ({ ...e, message: text(e.message) });
+  const warning = <W extends { message: string }>(w: W) => ({ ...w, message: text(w.message) });
 
   return {
     schemaVersion: MANIFEST_SCHEMA_VERSION,
-    tool: { name: 'browser-capture-cli', version: VERSION },
+    tool: { name: 'browser-capture', version: VERSION },
     runId: result.run.id,
     status: input.status,
     startedAt: result.startedAt,
     finishedAt: input.finishedAt.toISOString(),
     durationMs: input.finishedAt.getTime() - Date.parse(result.startedAt),
-    outputDir: result.outputDir,
     ...(input.error === undefined
       ? {}
       : {
           error: {
             name: input.error instanceof Error ? input.error.name : 'Error',
-            message: errorMessage(input.error),
+            message: text(errorMessage(input.error)),
           },
         }),
     settings: {
@@ -139,7 +121,7 @@ export function buildManifest(input: ManifestInput) {
       url: redactUrl(target.href),
       crawl: target.settings.crawl.enabled,
     })),
-    rejected: result.rejected.map((r) => ({ input: redactUrl(r.input), error: r.error })),
+    rejected: result.rejected.map((r) => ({ input: redactUrl(r.input), error: error(r.error) })),
     ...(result.crawl
       ? {
           crawl: {
@@ -160,11 +142,11 @@ export function buildManifest(input: ManifestInput) {
             errors: result.crawl.errors.map((e) => ({
               url: redactUrl(e.url),
               status: e.status ?? null,
-              error: e.error,
+              error: error(e.error),
             })),
             warnings: result.crawl.warnings.map((w) => ({
               code: w.code,
-              message: w.message,
+              message: text(w.message),
               url: w.url ? redactUrl(w.url) : null,
             })),
           },
@@ -186,20 +168,21 @@ export function buildManifest(input: ManifestInput) {
         durationMs: shot.durationMs,
         width: shot.width ?? null,
         height: shot.height ?? null,
-        warnings: shot.warnings,
-        error: shot.ok ? null : shot.error,
+        warnings: shot.warnings.map(warning),
+        error: shot.ok ? null : error(shot.error),
         files: shot.files.map((file) => ({
           format: file.format,
-          path: relative(file.relativePath),
+          path: file.relativePath,
           status: file.status,
+          replaced: file.status === 'success' ? file.replaced : false,
           bytes: file.status === 'failed' ? null : file.bytes,
           width: file.status === 'success' ? file.width : null,
           height: file.status === 'success' ? file.height : null,
-          error: file.status === 'failed' ? file.error : null,
+          error: file.status === 'failed' ? error(file.error) : null,
         })),
       };
     }),
-    warnings: result.run.warnings,
+    warnings: result.run.warnings.map(warning),
     stats: result.stats,
   };
 }

@@ -2,7 +2,8 @@ import sharp from 'sharp';
 import { AVIF_CHROMA_SUBSAMPLING } from '../config/defaults.js';
 import type { ExistingFilesPolicy, ImageFormat, QualitySettings } from '../config/types.js';
 import { type OperationError, toOperationError } from '../errors.js';
-import { commitFile } from '../security/output.js';
+import { commitFile, existingFileSize } from '../security/output.js';
+import { embedPngXmp, fingerprintXmp } from './fingerprint.js';
 import type { CapturedImage } from './image.js';
 
 interface FileBase {
@@ -21,9 +22,17 @@ export interface FileSuccess extends FileBase {
   width: number;
   height: number;
   bytes: number;
+  /**
+   * An existing file was replaced: `existingFiles: 'overwrite'`, or `skip` with a file that
+   * was produced with different settings.
+   */
+  replaced: boolean;
 }
 
-/** The file already existed and was kept (`existingFiles: 'skip'`). */
+/**
+ * The file already existed with the same capture settings and was kept
+ * (`existingFiles: 'skip'`).
+ */
 export interface FileSkipped extends FileBase {
   status: 'skipped';
   reason: 'exists';
@@ -41,23 +50,31 @@ export interface PlannedFile {
   format: ImageFormat;
   path: string;
   relativePath: string;
+  /** Capture fingerprint embedded in the file (see `fingerprint.ts`). */
+  fingerprint: string;
 }
 
 /**
- * Encodes the captured PNG into another format. PNG is returned untouched.
- * No resizing: output dimensions always equal the capture.
+ * Encodes the captured PNG into a format. No resizing: output dimensions always equal the
+ * capture. PNG keeps Chromium's image data untouched; with `fingerprint`, an XMP packet with
+ * it is embedded in every format.
  */
 export async function encodeImage(
   png: Buffer,
   format: ImageFormat,
   quality: Required<QualitySettings>,
-  maxPixels: number
+  maxPixels: number,
+  fingerprint?: string
 ): Promise<Buffer> {
-  if (format === 'png') return png;
-  const image = sharp(png, { limitInputPixels: maxPixels });
-  return format === 'webp'
-    ? image.webp({ quality: quality.webp }).toBuffer()
-    : image.avif({ quality: quality.avif, chromaSubsampling: AVIF_CHROMA_SUBSAMPLING }).toBuffer();
+  const xmp = fingerprint ? fingerprintXmp(fingerprint) : undefined;
+  if (format === 'png') return xmp ? embedPngXmp(png, xmp) : png;
+  let image = sharp(png, { limitInputPixels: maxPixels });
+  image =
+    format === 'webp'
+      ? image.webp({ quality: quality.webp })
+      : image.avif({ quality: quality.avif, chromaSubsampling: AVIF_CHROMA_SUBSAMPLING });
+  if (xmp) image = image.withXmp(xmp);
+  return image.toBuffer();
 }
 
 export interface ExportOptions {
@@ -66,47 +83,67 @@ export interface ExportOptions {
   files: PlannedFile[];
   quality: Required<QualitySettings>;
   maxPixels: number;
-  existingFiles: ExistingFilesPolicy;
+  /** Commit policy per file (`overwrite` for stale files under `skip`). */
+  policy: (file: PlannedFile) => ExistingFilesPolicy;
   signal?: AbortSignal;
+}
+
+export interface ExportResult {
+  /** One result per file that was processed, in order. */
+  files: FileResult[];
+  /** Set when `signal` aborted: the remaining files were not processed. */
+  aborted: boolean;
 }
 
 /**
  * Derives each planned format from the single PNG capture, one at a time (only one encoded
  * buffer is alive at once), and commits it atomically. Formats succeed or fail independently.
+ * An abort stops before the next file; files already committed are reported.
  */
 export async function exportImage(
   image: CapturedImage,
   options: ExportOptions
-): Promise<FileResult[]> {
-  const results: FileResult[] = [];
+): Promise<ExportResult> {
+  const files: FileResult[] = [];
 
   for (const file of options.files) {
-    options.signal?.throwIfAborted();
-    const base: FileBase = { url: options.url, viewport: options.viewport, ...file };
+    if (options.signal?.aborted) return { files, aborted: true };
+    const { fingerprint: _fingerprint, ...planned } = file;
+    const base: FileBase = { url: options.url, viewport: options.viewport, ...planned };
+    const policy = options.policy(file);
     try {
-      const data = await encodeImage(image.buffer, file.format, options.quality, options.maxPixels);
-      options.signal?.throwIfAborted();
-      const outcome = await commitFile(file.path, data, options.existingFiles);
-      if (outcome === 'written') {
-        results.push({
+      const data = await encodeImage(
+        image.buffer,
+        file.format,
+        options.quality,
+        options.maxPixels,
+        file.fingerprint
+      );
+      if (options.signal?.aborted) return { files, aborted: true };
+      const outcome = await commitFile(file.path, data, policy);
+      if (outcome !== 'exists') {
+        files.push({
           ...base,
           status: 'success',
           width: image.width,
           height: image.height,
           bytes: data.length,
+          replaced: outcome === 'replaced',
         });
-      } else if (options.existingFiles === 'skip') {
-        results.push({ ...base, status: 'skipped', reason: 'exists', bytes: 0 });
+      } else if (policy === 'skip') {
+        // Created concurrently by another process after the existing-files check.
+        const bytes = (await existingFileSize(file.path).catch(() => undefined)) ?? 0;
+        files.push({ ...base, status: 'skipped', reason: 'exists', bytes });
       } else {
-        results.push({ ...base, status: 'failed', error: fileExistsError(file.relativePath) });
+        files.push({ ...base, status: 'failed', error: fileExistsError(file.relativePath) });
       }
     } catch (error) {
-      options.signal?.throwIfAborted();
-      results.push({ ...base, status: 'failed', error: toOperationError(error, 'EXPORT_FAILED') });
+      if (options.signal?.aborted) return { files, aborted: true };
+      files.push({ ...base, status: 'failed', error: toOperationError(error, 'EXPORT_FAILED') });
     }
   }
 
-  return results;
+  return { files, aborted: false };
 }
 
 export function fileExistsError(relativePath: string): OperationError {

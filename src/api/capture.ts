@@ -2,11 +2,16 @@ import { mkdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserContext } from 'puppeteer';
-import { withSession } from '../browser/session.js';
-import type { ResolvedTargetSettings, Viewport } from '../config/types.js';
+import { type Session, withSession } from '../browser/session.js';
+import type { NetworkSettings, ResolvedTargetSettings, Viewport } from '../config/types.js';
 import { errorMessage, type OperationError } from '../errors.js';
+import type { FileResult } from '../screenshot/export.js';
 import { OutputRegistry, type OutputPlan } from '../screenshot/naming.js';
-import { type ScreenshotOutcome, takeScreenshot } from '../screenshot/screenshot.js';
+import {
+  CaptureInterruptedError,
+  type ScreenshotOutcome,
+  takeScreenshot,
+} from '../screenshot/screenshot.js';
 import { crawlTargets, emptyCrawlReport } from './crawl-report.js';
 import { buildManifest, createRunId, type ManifestStatus, writeManifest } from './manifest.js';
 import { runQueue } from './queue.js';
@@ -34,7 +39,8 @@ class RunStoppedError extends Error {
  * - Without targets, `config.urls` is used. With crawling enabled for a target, the valid
  *   pages discovered from it are captured with its settings (crawling is sequential).
  * - Each URL × viewport is a job; jobs run in an in-memory queue (`concurrency`) on one
- *   browser, each in its own page, with retries for transient failures.
+ *   browser, each in its own browser context (or one shared context with `shareSession`),
+ *   with retries for transient failures.
  * - Results are in job order. A manifest is written to `<output>/_manifests/<runId>.json`.
  *
  * Per-URL problems are reported in the result; only invalid options/config, missing input
@@ -73,14 +79,22 @@ export async function capture(
   let jobsDropped = 0;
   let retries = 0;
 
-  const cancelled = (job: ScreenshotJob, attempts: number, message: string): ScreenshotOutcome => {
+  /** A cancelled outcome; `settled` files (kept or written before the interruption) are kept. */
+  const cancelled = (
+    job: ScreenshotJob,
+    attempts: number,
+    message: string,
+    settled: FileResult[] = []
+  ): ScreenshotOutcome => {
     const error: OperationError = { code: 'CANCELLED', message };
     return {
       url: job.url,
       viewport: job.viewport.name,
       durationMs: 0,
       attempts,
-      files: job.settings.formats.map((format) => {
+      files: job.settings.formats.map((format): FileResult => {
+        const known = settled.find((file) => file.format === format);
+        if (known) return known;
         const relativePath = job.plan.files[format]!;
         return {
           url: job.url,
@@ -88,7 +102,7 @@ export async function capture(
           format,
           relativePath,
           path: path.join(outputDir, ...relativePath.split('/')),
-          status: 'failed' as const,
+          status: 'failed',
           error,
         };
       }),
@@ -175,37 +189,63 @@ export async function capture(
     return result;
   };
 
+  /** Contexts shared by all jobs (`shareSession`), one per network policy. */
+  const sharedContexts = new Map<boolean, Promise<BrowserContext>>();
+  const inContext = <T>(
+    session: Session,
+    network: Required<NetworkSettings>,
+    fn: (context: BrowserContext) => Promise<T>
+  ): Promise<T> => {
+    if (!settings.shareSession) return session.withContext(network, fn);
+    let context = sharedContexts.get(network.allowPrivateNetwork);
+    if (!context) {
+      context = session.openContext(network);
+      sharedContexts.set(network.allowPrivateNetwork, context);
+    }
+    return context.then(fn);
+  };
+
   const runJob = async (
-    context: BrowserContext,
-    job: ScreenshotJob
+    session: Session,
+    job: ScreenshotJob,
+    index: number
   ): Promise<ScreenshotOutcome> => {
     let attempts = 0;
     const interrupted = (error: unknown, attemptsSoFar: number): ScreenshotOutcome => {
-      // A user abort propagates; an internal stop turns the job into "cancelled".
-      if (userSignal?.aborted || !stop.signal.aborted) throw error;
-      return cancelled(job, attemptsSoFar, `Interrupted: ${stopReason}`);
+      const settled = error instanceof CaptureInterruptedError ? error.files : [];
+      const reason = error instanceof CaptureInterruptedError ? error.reason : error;
+      if (userSignal?.aborted) {
+        // Recorded for the manifest of the aborted run; the abort itself propagates.
+        outcomes[index] = cancelled(job, attemptsSoFar, 'Interrupted: aborted', settled);
+        throw reason;
+      }
+      if (!stop.signal.aborted) throw reason;
+      return cancelled(job, attemptsSoFar, `Interrupted: ${stopReason}`, settled);
     };
 
     for (let attempt = 1; ; attempt++) {
       let outcome: ScreenshotOutcome;
       try {
-        outcome = await takeScreenshot(context, {
-          url: job.url,
-          viewport: job.viewport,
-          settings: job.settings,
-          guard: run.guard,
-          outputDir,
-          plan: job.plan,
-          existingFiles: settings.existingFiles,
-          signal: runSignal,
-        });
+        outcome = await inContext(session, job.settings.network, (context) =>
+          takeScreenshot(context, {
+            url: job.url,
+            viewport: job.viewport,
+            settings: job.settings,
+            guard: run.guard,
+            outputDir,
+            plan: job.plan,
+            existingFiles: settings.existingFiles,
+            signal: runSignal,
+          })
+        );
       } catch (error) {
-        return interrupted(error, attempts + 1);
+        const made = error instanceof CaptureInterruptedError ? error.attempts : 1;
+        return interrupted(error, attempts + made);
       }
       attempts += outcome.attempts;
 
       // Only captures that failed with a transient error are retried (never skips, partial
-      // exports, blocked URLs, file conflicts or cancellations).
+      // exports, blocked URLs, invalid pages, file conflicts or cancellations).
       if (
         outcome.status !== 'failed' ||
         outcome.attempts === 0 ||
@@ -238,14 +278,14 @@ export async function capture(
       await mkdir(outputDir, { recursive: true });
       await withSession(
         { browser: options.browser, settings: settings.browser, signal: userSignal },
-        async (context) => {
+        async (session) => {
           if (crawlReport) {
-            try {
-              await crawlTargets(crawlEnabled, run, context, runSignal, crawlReport);
-            } catch (error) {
-              // Run stopped during crawling: keep the targets crawled so far.
-              if (userSignal?.aborted || !stop.signal.aborted) throw error;
-            }
+            // A stop (time limit) keeps what was crawled so far, including the target in progress.
+            await crawlTargets(crawlEnabled, run, session, {
+              signal: userSignal,
+              stopSignal: stop.signal,
+              report: crawlReport,
+            });
           }
 
           // Pages keep the input order; crawled pages are valid (2xx HTML) and unique.
@@ -301,7 +341,7 @@ export async function capture(
               canStart: () => !stop.signal.aborted,
             },
             async (job, index) => {
-              const outcome = await runJob(context, job);
+              const outcome = await runJob(session, job, index);
               outcomes[index] = outcome;
               completed++;
               run.emit({

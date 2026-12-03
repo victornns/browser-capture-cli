@@ -180,8 +180,10 @@ export interface BrowserSettings {
   /** Use a specific Chrome/Chromium executable instead of the Puppeteer-managed one. */
   executablePath?: string;
   /**
-   * Extra Chromium arguments. Replaces the defaults. Flags that weaken Chromium security
-   * (e.g. `--no-sandbox`) are never added by default and are the caller's responsibility.
+   * Extra Chromium arguments. Replaces the defaults (`['--disable-dev-shm-usage']`). Flags that
+   * weaken Chromium security (e.g. `--no-sandbox`) are never added by default and are the
+   * caller's responsibility. `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` is
+   * always appended.
    */
   args?: string[];
 }
@@ -211,6 +213,11 @@ export interface RunSettings {
   maxJobs?: number;
   /** Maximum run duration in milliseconds (crawling included). Default: `3600000`. */
   maxRunDuration?: number;
+  /**
+   * Share one browser session (cookies, storage, cache) between all screenshot jobs of a run.
+   * By default every job runs in its own isolated browser context. Default: `false`.
+   */
+  shareSession?: boolean;
 }
 
 export interface BrowserCaptureConfig extends TargetSettings, RunSettings {

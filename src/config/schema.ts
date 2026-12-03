@@ -157,6 +157,7 @@ const runShape = {
     .min(1000)
     .max(7 * 24 * 60 * 60 * 1000)
     .optional(),
+  shareSession: z.boolean().optional(),
 };
 
 /** Keys of {@link RunSettings}, used to pick execution-level options. */

@@ -1,6 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import { createRunId, redactUrl } from '../../src/api/manifest.js';
+import { resolveTargetSettings } from '../../src/config/resolve.js';
+import type { TargetSettings } from '../../src/config/types.js';
+import { captureFingerprint } from '../../src/screenshot/fingerprint.js';
+import { redactText } from '../../src/security/redact.js';
 import { runQueue } from '../../src/api/queue.js';
 import { isTransientError, retryBackoff } from '../../src/api/retry.js';
 import { DEFAULT_RUN_SETTINGS } from '../../src/config/defaults.js';
@@ -21,8 +25,17 @@ describe('isTransientError', () => {
     ['NAVIGATION_FAILED', 'Navigation failed: Navigation timeout of 60000 ms exceeded'],
     ['NAVIGATION_FAILED', 'Navigation failed: Protocol error (Page.navigate): Target closed'],
     ['CAPTURE_FAILED', 'Protocol error (Page.captureScreenshot): Session closed'],
+    ['NAVIGATION_FAILED', 'Navigation failed: net::ERR_TUNNEL_CONNECTION_FAILED at https://x/'],
   ] as const)('retries %s: %s', (code, message) => {
     expect(isTransientError(error(code, message))).toBe(true);
+  });
+
+  it.each([408, 429, 500, 502, 503, 504])('retries HTTP %i', (status) => {
+    expect(isTransientError({ code: 'HTTP_ERROR', message: `HTTP ${status}`, status })).toBe(true);
+  });
+
+  it.each([400, 401, 403, 404, 410, 501])('never retries HTTP %i', (status) => {
+    expect(isTransientError({ code: 'HTTP_ERROR', message: `HTTP ${status}`, status })).toBe(false);
   });
 
   it.each([
@@ -35,6 +48,8 @@ describe('isTransientError', () => {
     ['OUTPUT_PATH_REJECTED', 'Rejected output path segment'],
     ['CANCELLED', 'Interrupted: fail-fast'],
     ['INVALID_URL', 'Invalid URL'],
+    ['UNSUPPORTED_CONTENT_TYPE', 'Unsupported content type "application/pdf"'],
+    ['HTTP_ERROR', 'No HTTP response for the page'],
   ] as const)('never retries %s: %s', (code, message) => {
     expect(isTransientError(error(code, message))).toBe(false);
   });
@@ -117,6 +132,42 @@ describe('manifest helpers', () => {
       'https://example.com/a?keyword=shoes'
     );
     expect(redactUrl('not a url')).toBe('not a url');
+  });
+
+  it('redacts URLs inside messages and the absolute output root', () => {
+    expect(
+      redactText(
+        'net::ERR_FAILED at https://u:p@x.com/a?token=s3cr3t&page=2. Saved in /home/me/out/a.png',
+        '/home/me/out'
+      )
+    ).toBe('net::ERR_FAILED at https://x.com/a?token=REDACTED&page=2. Saved in <output>/a.png');
+    // URLs without anything to redact are left exactly as written.
+    expect(redactText('see https://example.com (docs)')).toBe('see https://example.com (docs)');
+  });
+});
+
+describe('captureFingerprint', () => {
+  const url = 'https://example.com/';
+  const settings = (overrides: TargetSettings = {}) =>
+    resolveTargetSettings(new URL(url), { explicit: overrides });
+  const fp = (s = settings(), format: 'png' | 'webp' | 'avif' = 'png') =>
+    captureFingerprint(url, s.viewports[0]!, s, format);
+
+  it('is stable and depends on what changes the pixels', () => {
+    expect(fp()).toBe(fp());
+    expect(fp()).toMatch(/^[0-9a-f]{64}$/);
+    expect(fp(settings({ hideSelectors: ['.ad'] }))).not.toBe(fp());
+    expect(fp(settings({ colorScheme: 'dark' }))).not.toBe(fp());
+    expect(fp(settings({ userAgent: 'Custom' }))).not.toBe(fp());
+    expect(fp(settings(), 'webp')).not.toBe(fp());
+    expect(fp(settings({ quality: { webp: 10 } }), 'webp')).not.toBe(fp(settings(), 'webp'));
+  });
+
+  it('ignores settings that do not affect a given file', () => {
+    // WebP quality does not change the PNG; timeouts and crawl settings change nothing.
+    expect(fp(settings({ quality: { webp: 10 } }))).toBe(fp());
+    expect(fp(settings({ navigationTimeout: 5000, timeout: 1000 }))).toBe(fp());
+    expect(fp(settings({ crawl: { enabled: true, maxPages: 3 } }))).toBe(fp());
   });
 });
 

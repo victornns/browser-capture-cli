@@ -1,5 +1,6 @@
 import type { Browser, HTTPRequest, HTTPResponse, Page, PuppeteerLifeCycleEvent } from 'puppeteer';
 import type { ColorScheme, ResolvedTargetSettings, Viewport } from '../config/types.js';
+import { isHtmlContentType } from '../crawler/url.js';
 import { BrowserCaptureError, errorMessage } from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
 
@@ -68,6 +69,8 @@ export async function preparePage(
   page.setDefaultNavigationTimeout(settings.navigationTimeout);
   page.setDefaultTimeout(settings.timeout);
 
+  // Service workers would answer page requests without request interception seeing them.
+  await page.setBypassServiceWorker(true);
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     void handleRequest(page, request, settings, guard, diagnostics, blockedResourceTypes);
@@ -143,4 +146,36 @@ export async function navigate(
     );
   }
   return response;
+}
+
+/**
+ * Validates the main document of a capture: a 2xx response with an HTML content type.
+ * @throws {BrowserCaptureError} `HTTP_ERROR` (with `status`) or `UNSUPPORTED_CONTENT_TYPE`.
+ */
+export async function assertHtmlDocument(page: Page, response: HTTPResponse | null): Promise<void> {
+  if (!response) throw new BrowserCaptureError('No HTTP response for the page', 'HTTP_ERROR');
+  const status = response.status();
+  if (status < 200 || status > 299) {
+    const text = response.statusText();
+    throw new BrowserCaptureError(`HTTP ${status}${text ? ` ${text}` : ''}`, 'HTTP_ERROR', {
+      status,
+    });
+  }
+  const contentType =
+    response.headers()['content-type'] || (await page.evaluate(() => document.contentType));
+  if (!isHtmlContentType(contentType)) {
+    throw new BrowserCaptureError(
+      `Unsupported content type "${contentType}": only HTML pages are captured`,
+      'UNSUPPORTED_CONTENT_TYPE'
+    );
+  }
+}
+
+/** Chromium aborts navigations that turn into downloads (attachments, binaries). */
+export function isDownloadAbort(error: unknown): boolean {
+  return (
+    error instanceof BrowserCaptureError &&
+    error.code === 'NAVIGATION_FAILED' &&
+    /net::ERR_ABORTED/.test(error.message)
+  );
 }

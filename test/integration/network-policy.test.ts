@@ -18,7 +18,7 @@ describe('network policy enforcement in Chromium', () => {
   let server: TestServer;
   let browser: Browser;
   let context: BrowserContext;
-  const lookup = async (host: string) => (host === 'public.test' ? ['203.0.113.10'] : []);
+  const lookup = async (host: string) => (host === 'public.test' ? ['93.184.216.34'] : []);
 
   const settings = (allowPrivateNetwork: boolean): ResolvedTargetSettings =>
     resolveTargetSettings(new URL('http://public.test/'), {

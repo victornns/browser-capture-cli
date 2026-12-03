@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserContext, Page } from 'puppeteer';
-import { navigate, preparePage } from '../browser/page.js';
+import { isDownloadAbort, navigate, preparePage } from '../browser/page.js';
 import { withPage } from '../browser/session.js';
 import {
   CRAWL_LIMITS,
@@ -8,12 +8,7 @@ import {
   ROBOTS_USER_AGENT_TOKEN,
 } from '../config/defaults.js';
 import type { ResolvedTargetSettings } from '../config/types.js';
-import {
-  BrowserCaptureError,
-  errorMessage,
-  type OperationError,
-  toOperationError,
-} from '../errors.js';
+import { errorMessage, type OperationError, toOperationError } from '../errors.js';
 import { fetchResource, type FetchOptions, type FetchResponse } from '../security/http.js';
 import type { NetworkGuard } from '../security/network.js';
 import { ALLOWED_PROTOCOLS } from '../security/url.js';
@@ -60,7 +55,13 @@ export type * from './types.js';
 export interface CrawlFromOptions {
   context: BrowserContext;
   guard: NetworkGuard;
+  /** Aborts the crawl: it rejects with the abort reason. */
   signal?: AbortSignal;
+  /**
+   * Stops the crawl early: the page in flight is interrupted and the result gathered so far
+   * is returned with `stopReason: 'interrupted'`.
+   */
+  stopSignal?: AbortSignal;
   onPage?: (page: CrawledPage) => void;
   onError?: (failure: CrawlFailure) => void;
   onWarning?: (warning: CrawlWarning) => void;
@@ -89,7 +90,15 @@ export async function crawlFrom(
   options: CrawlFromOptions
 ): Promise<SeedCrawlResult> {
   const crawl = settings.crawl;
-  const { signal } = options;
+  const { signal, stopSignal } = options;
+  /** Cancels in-flight work on abort or stop. */
+  const workSignal =
+    signal && stopSignal ? AbortSignal.any([signal, stopSignal]) : (signal ?? stopSignal);
+  /** Rethrows an abort; `true` when the crawl was stopped early. */
+  const halted = () => {
+    signal?.throwIfAborted();
+    return stopSignal?.aborted === true;
+  };
   const startedAt = Date.now();
   const deadline = startedAt + crawl.maxDuration;
   const remaining = () => deadline - Date.now();
@@ -201,39 +210,49 @@ export async function crawlFrom(
       ...settings,
       navigationTimeout: Math.max(1000, Math.min(settings.navigationTimeout, remaining())),
     };
-    return withPage(options.context, async (page) => {
-      const diagnostics = await preparePage(page, pageSettings, options.guard, {
-        blockedResourceTypes: CRAWLER_BLOCKED_RESOURCE_TYPES,
-      });
-      let response;
-      try {
-        response = await navigate(page, item.url, diagnostics);
-      } catch (error) {
-        // Chromium aborts navigations that turn into downloads (attachments, binaries).
-        if (
-          error instanceof BrowserCaptureError &&
-          error.code === 'NAVIGATION_FAILED' &&
-          /ERR_ABORTED/.test(error.message)
-        ) {
-          return { kind: 'skip', reason: 'non-html', detail: 'download' } as const;
+    return withPage(
+      options.context,
+      async (page) => {
+        const diagnostics = await preparePage(page, pageSettings, options.guard, {
+          blockedResourceTypes: CRAWLER_BLOCKED_RESOURCE_TYPES,
+        });
+        let response;
+        try {
+          response = await navigate(page, item.url, diagnostics);
+        } catch (error) {
+          if (isDownloadAbort(error)) {
+            return { kind: 'skip', reason: 'non-html', detail: 'download' } as const;
+          }
+          throw error;
         }
-        throw error;
-      }
 
-      const finalUrl = normalizeUrl(page.url());
-      const status = response?.status() ?? 0;
-      if (status < 200 || status > 299) {
-        const message = status ? `HTTP ${status}` : 'No HTTP response';
-        return { kind: 'error', status, finalUrl, error: { code: 'HTTP_ERROR', message } } as const;
-      }
-      const contentType =
-        response?.headers()['content-type'] || (await page.evaluate(() => document.contentType));
-      if (!isHtmlContentType(contentType)) {
-        return { kind: 'skip', reason: 'non-html', status, finalUrl, detail: contentType } as const;
-      }
-      const links = extractLinks ? await collectLinks(page) : [];
-      return { kind: 'page', status, finalUrl, contentType, links } as const;
-    });
+        const finalUrl = normalizeUrl(page.url());
+        const status = response?.status() ?? 0;
+        if (status < 200 || status > 299) {
+          const message = status ? `HTTP ${status}` : 'No HTTP response';
+          return {
+            kind: 'error',
+            status,
+            finalUrl,
+            error: { code: 'HTTP_ERROR', message },
+          } as const;
+        }
+        const contentType =
+          response?.headers()['content-type'] || (await page.evaluate(() => document.contentType));
+        if (!isHtmlContentType(contentType)) {
+          return {
+            kind: 'skip',
+            reason: 'non-html',
+            status,
+            finalUrl,
+            detail: contentType,
+          } as const;
+        }
+        const links = extractLinks ? await collectLinks(page) : [];
+        return { kind: 'page', status, finalUrl, contentType, links } as const;
+      },
+      workSignal
+    );
   };
 
   /** Records a visit and returns the links to follow. */
@@ -295,8 +314,36 @@ export async function crawlFrom(
       accept,
       userAgent: settings.userAgent ?? FETCH_USER_AGENT,
       maxRedirects: CRAWL_LIMITS.maxRedirects,
-      signal,
+      signal: workSignal,
     });
+
+  let stopReason: CrawlStopReason = 'completed';
+  const finish = (): SeedCrawlResult => ({
+    seed: seedUrl,
+    baseUrl: base.href,
+    strategy: crawl.strategy,
+    stopReason,
+    robots: robotsStatus,
+    sitemaps: sitemapsRead,
+    stats: {
+      discovered: frontier.seenCount,
+      queued: frontier.queued,
+      navigations,
+      pages: pages.length,
+      errors: errors.length,
+      skipped: skipCounts,
+      sitemapUrls,
+    },
+    durationMs: Date.now() - startedAt,
+    pages,
+    errors,
+    skipped,
+    warnings,
+  });
+  const interrupted = () => {
+    stopReason = 'interrupted';
+    return finish();
+  };
 
   // 1. The target.
   frontier.markSeen(seedUrl);
@@ -311,7 +358,7 @@ export async function crawlFrom(
     }
     seedLinks = record(seedItem, outcome);
   } catch (error) {
-    signal?.throwIfAborted();
+    if (halted()) return interrupted();
     fail(seedItem, toOperationError(error, 'NAVIGATION_FAILED'));
   }
 
@@ -333,7 +380,7 @@ export async function crawlFrom(
         throw new Error(`HTTP ${response.status}`);
       }
     } catch (error) {
-      signal?.throwIfAborted();
+      if (halted()) return interrupted();
       robots = DISALLOW_ALL;
       robotsStatus = 'unavailable';
       warn(
@@ -372,9 +419,13 @@ export async function crawlFrom(
           CRAWL_LIMITS.maxSitemapBytes,
           'application/xml,text/xml,application/gzip,text/plain;q=0.8,*/*;q=0.5'
         ),
-      signal,
+      signal: workSignal,
       deadline,
+    }).catch((error: unknown) => {
+      if (halted()) return undefined;
+      throw error;
     });
+    if (!discovery) return interrupted();
     for (const warning of discovery.warnings) warn(warning.code, warning.message, warning.url);
     sitemapsRead = discovery.sitemaps;
     sitemapUrls = discovery.entries.length;
@@ -390,10 +441,13 @@ export async function crawlFrom(
   }
 
   // 5. Breadth-first processing.
-  let stopReason: CrawlStopReason = 'completed';
   for (;;) {
-    signal?.throwIfAborted();
-    if (frontier.size === 0) break;
+    if (halted()) return interrupted();
+    if (frontier.size === 0) {
+      // Nothing left, but possibly only because the deadline cut a navigation short.
+      if (remaining() <= 0) stopReason = 'max-duration';
+      break;
+    }
     if (pages.length >= crawl.maxPages) {
       stopReason = 'max-pages';
       break;
@@ -407,7 +461,12 @@ export async function crawlFrom(
         stopReason = 'max-duration';
         break;
       }
-      await sleep(delay, undefined, { signal });
+      try {
+        await sleep(delay, undefined, { signal: workSignal });
+      } catch (error) {
+        if (halted()) return interrupted();
+        throw error;
+      }
     }
 
     const item = frontier.next()!;
@@ -417,31 +476,10 @@ export async function crawlFrom(
       const foundOn = outcome.finalUrl ?? item.url;
       for (const link of links) consider(link, item.depth + 1, 'link', foundOn);
     } catch (error) {
-      signal?.throwIfAborted();
+      if (halted()) return interrupted();
       fail(item, toOperationError(error, 'NAVIGATION_FAILED'));
     }
   }
 
-  return {
-    seed: seedUrl,
-    baseUrl: base.href,
-    strategy: crawl.strategy,
-    stopReason,
-    robots: robotsStatus,
-    sitemaps: sitemapsRead,
-    stats: {
-      discovered: frontier.seenCount,
-      queued: frontier.queued,
-      navigations,
-      pages: pages.length,
-      errors: errors.length,
-      skipped: skipCounts,
-      sitemapUrls,
-    },
-    durationMs: Date.now() - startedAt,
-    pages,
-    errors,
-    skipped,
-    warnings,
-  };
+  return finish();
 }

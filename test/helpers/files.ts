@@ -21,3 +21,21 @@ export function hostDir(url: string): string {
   const { hostname, port, protocol } = new URL(url);
   return `${protocol === 'http:' ? 'http_' : ''}${hostname}${port ? `_${port}` : ''}`;
 }
+
+/**
+ * Creates a symbolic link, or skips the current test where the platform does not allow it
+ * (Windows without the "create symbolic links" privilege).
+ */
+export function symlinkOrSkip(
+  target: string,
+  link: string,
+  context: { skip: (note?: string) => void },
+  type?: 'dir' | 'file' | 'junction'
+): void {
+  try {
+    fs.symlinkSync(target, link, type);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') context.skip('symlinks not permitted');
+    throw error;
+  }
+}

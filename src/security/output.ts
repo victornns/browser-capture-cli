@@ -89,21 +89,22 @@ const LINK_UNSUPPORTED = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'E
 
 /**
  * Writes `data` to `file` atomically.
- * @returns `written`, or `exists` when the policy is not `overwrite` and the file already exists
- *   (also when it was created concurrently).
+ * @returns `written` (new file), `replaced` (an existing file was replaced, `overwrite` only)
+ *   or `exists` when the policy is not `overwrite` and the file already exists (also when it
+ *   was created concurrently).
  */
 export async function commitFile(
   file: string,
   data: Uint8Array,
   policy: ExistingFilesPolicy
-): Promise<'written' | 'exists'> {
+): Promise<'written' | 'replaced' | 'exists'> {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
-  await writeFile(temp, data, { flag: 'wx' });
   try {
+    await writeFile(temp, data, { flag: 'wx' });
     if (policy === 'overwrite') {
-      await existingFileSize(file); // rejects symbolic links and non-files
+      const existed = (await existingFileSize(file)) !== undefined; // rejects symlinks, non-files
       await rename(temp, file); // atomic replace (also on Windows via MoveFileEx)
-      return 'written';
+      return existed ? 'replaced' : 'written';
     }
     try {
       await link(temp, file);

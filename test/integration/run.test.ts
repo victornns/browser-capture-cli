@@ -17,6 +17,8 @@ describe('capture runs (real Chromium + local server)', () => {
   let outputDir: string;
   /** `/flaky` drops connections until this time (Chromium may retry a dropped GET itself). */
   let flakyUntil = 0;
+  /** `/unavailable` answers 503 until this time. */
+  let unavailableUntil = 0;
 
   const options = (overrides: CaptureOptions = {}): CaptureOptions => ({
     network: { allowPrivateNetwork: true },
@@ -37,10 +39,18 @@ describe('capture runs (real Chromium + local server)', () => {
       '/p2': { delay: 600, body: html('P2') },
       '/p3': { delay: 600, body: html('P3') },
       '/p4': { delay: 600, body: html('P4') },
-      '/slow-first': { delay: 1200, body: html('Slow') },
-      '/fast': html('Fast'),
+      '/slow-first': { delay: 3000, body: html('Slow') },
+      '/fast': html('Fast', '<p>text</p>'),
+      '/data.json': { headers: { 'Content-Type': 'application/json' }, body: '{"a":1}' },
+      '/set-cookie': { headers: { 'Set-Cookie': 'session=1; Path=/' }, body: html('Cookie') },
+      '/crawl-root': html('Root', '<a href="/crawl-slow">slow</a>'),
+      '/crawl-slow': { delay: 20_000, body: html('Slow') },
       '/flaky': () => (Date.now() < flakyUntil ? { destroy: true } : { body: html('Recovered') }),
       '/down': { destroy: true },
+      '/unavailable': () =>
+        Date.now() < unavailableUntil
+          ? { status: 503, body: html('Busy') }
+          : { body: html('Available') },
       '/secret?token=abc123&page=2': html('Secret'),
     });
     browser = await puppeteer.launch({ headless: true });
@@ -72,7 +82,8 @@ describe('capture runs (real Chromium + local server)', () => {
     it('keeps results in job order regardless of completion order', async () => {
       const events: ProgressEvent[] = [];
       const result = await capture([server.url('/slow-first'), server.url('/fast')], {
-        ...options({ viewports: ['mobile', 'tablet'] }),
+        // 3 workers: both slow jobs and the first fast job start together.
+        ...options({ viewports: ['mobile', 'tablet'], concurrency: 3 }),
         onProgress: (event) => events.push(event),
       });
       expect(result.screenshots.map((s) => `${new URL(s.url).pathname}:${s.viewport}`)).toEqual([
@@ -82,7 +93,7 @@ describe('capture runs (real Chromium + local server)', () => {
         '/fast:tablet',
       ]);
       const completion = events.flatMap((e) => (e.type === 'screenshot' ? [e.jobIndex] : []));
-      expect(completion).not.toEqual([0, 1, 2, 3]); // the fast page finished first
+      expect(completion[0]).toBe(2); // the fast page finished first
       expect([...completion].sort()).toEqual([0, 1, 2, 3]);
       expect(result.files.map((f) => f.relativePath)).toEqual(
         result.screenshots.flatMap((s) => s.files.map((f) => f.relativePath))
@@ -93,9 +104,9 @@ describe('capture runs (real Chromium + local server)', () => {
   describe('retries', () => {
     it('retries transient failures once with backoff', async () => {
       const events: ProgressEvent[] = [];
-      flakyUntil = Date.now() + 400;
+      flakyUntil = Date.now() + 1500;
       const result = await capture(server.url('/flaky'), {
-        ...options({ retryDelay: 800 }),
+        ...options({ retryDelay: 2000 }),
         onProgress: (event) => events.push(event),
       });
       const shot = result.screenshots[0];
@@ -103,7 +114,21 @@ describe('capture runs (real Chromium + local server)', () => {
       expect(shot?.attempts).toBe(2);
       expect(result.stats.retries).toBe(1);
       const retry = events.find((e) => e.type === 'retry');
-      expect(retry).toMatchObject({ type: 'retry', attempt: 1, delayMs: 800 });
+      expect(retry).toMatchObject({ type: 'retry', attempt: 1, delayMs: 2000 });
+    });
+
+    it('retries transient HTTP statuses (503) but never other client or server errors', async () => {
+      unavailableUntil = Date.now() + 1500;
+      const result = await capture(server.url('/unavailable'), options({ retryDelay: 2000 }));
+      expect(result.screenshots[0]).toMatchObject({ status: 'success', attempts: 2 });
+
+      const missing = await capture(server.url('/missing'), options({ retryDelay: 50 }));
+      expect(missing.screenshots[0]).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        error: { code: 'HTTP_ERROR', status: 404 },
+      });
+      expect(missing.stats.retries).toBe(0);
     });
 
     it('gives up after the configured retries and can disable them', async () => {
@@ -179,6 +204,75 @@ describe('capture runs (real Chromium + local server)', () => {
       expect(fs.readFileSync(fastFile()).subarray(1, 4).toString()).toBe('PNG');
       expect(listFiles(path.dirname(fastFile()))).toEqual(['mobile-420x932.png']);
     });
+
+    it('skip only reuses files produced with the same capture settings', async () => {
+      const webpFile = fastFile().replace(/\.png$/, '.webp');
+      await capture(server.url('/fast'), options({ formats: ['png', 'webp'] }));
+
+      // Different WebP quality: only the WebP file is stale.
+      const quality = await capture(
+        server.url('/fast'),
+        options({ formats: ['png', 'webp'], quality: { webp: 50 } })
+      );
+      expect(quality.files.map((f) => [f.format, f.status])).toEqual([
+        ['png', 'skipped'],
+        ['webp', 'success'],
+      ]);
+      expect(quality.files[1]).toMatchObject({ replaced: true });
+      expect(quality.stats).toMatchObject({ filesWritten: 1, filesSkipped: 1 });
+
+      // Different rendering options: both files are captured again and replaced.
+      const rendering = await capture(
+        server.url('/fast'),
+        options({ formats: ['png', 'webp'], quality: { webp: 50 }, hideSelectors: ['p'] })
+      );
+      expect(rendering.files.map((f) => f.status)).toEqual(['success', 'success']);
+
+      // Same settings again: reused.
+      const same = await capture(
+        server.url('/fast'),
+        options({ formats: ['png', 'webp'], quality: { webp: 50 }, hideSelectors: ['p'] })
+      );
+      expect(same.screenshots[0]?.status).toBe('skipped');
+
+      // A file without a fingerprint (e.g. from an older version) is replaced.
+      fs.writeFileSync(webpFile, 'not produced by this version');
+      const legacy = await capture(
+        server.url('/fast'),
+        options({ formats: ['png', 'webp'], quality: { webp: 50 }, hideSelectors: ['p'] })
+      );
+      expect(legacy.files.map((f) => f.status)).toEqual(['skipped', 'success']);
+      expect(listFiles(path.dirname(fastFile()))).toEqual([
+        'mobile-420x932.png',
+        'mobile-420x932.webp',
+      ]);
+    });
+  });
+
+  describe('page validation and isolation', () => {
+    it('rejects non-HTML responses without retrying', async () => {
+      const result = await capture(server.url('/data.json'), options({ retryDelay: 50 }));
+      expect(result.screenshots[0]).toMatchObject({
+        status: 'failed',
+        attempts: 1,
+        error: { code: 'UNSUPPORTED_CONTENT_TYPE' },
+      });
+      expect(listFiles(outputDir)).toEqual([]);
+    });
+
+    it('isolates every job by default and shares the session only when asked', async () => {
+      const urls = [server.url('/set-cookie'), server.url('/fast')];
+      await capture(urls, options({ concurrency: 1 }));
+      const cookieOf = (p: string) => server.requests.find((r) => r.path === p)?.cookie;
+      expect(cookieOf('/fast')).toBe('');
+
+      server.resetStats();
+      await capture(
+        urls,
+        options({ concurrency: 1, shareSession: true, existingFiles: 'overwrite' })
+      );
+      expect(cookieOf('/fast')).toBe('session=1');
+    });
   });
 
   describe('manifest', () => {
@@ -196,8 +290,8 @@ describe('capture runs (real Chromium + local server)', () => {
       const text = JSON.stringify(manifest);
 
       expect(manifest).toMatchObject({
-        schemaVersion: 1,
-        tool: { name: 'browser-capture-cli' },
+        schemaVersion: 2,
+        tool: { name: 'browser-capture' },
         runId: result.run.id,
         status: 'completed',
         stats: result.stats,
@@ -240,6 +334,11 @@ describe('capture runs (real Chromium + local server)', () => {
       expect(text).toContain('page=2');
       expect(text).not.toContain('pa55');
       expect(text).not.toContain('proxy-server');
+      // No absolute paths: everything is relative to the output root.
+      expect(text).not.toContain(outputDir);
+      expect(manifest.outputDir).toBeUndefined();
+      expect(manifest.settings.run.shareSession).toBe(false);
+      expect(shot.files[0]).toMatchObject({ status: 'success', replaced: false });
     });
 
     it('can be disabled', async () => {
@@ -292,6 +391,22 @@ describe('capture runs (real Chromium + local server)', () => {
       expect(listFiles(outputDir)).toEqual(written.sort());
       expect(browser.browserContexts()).toHaveLength(contextsBefore);
       expect(readManifest(result.manifestPath!).status).toBe('max-run-duration');
+    });
+
+    it('keeps the partial crawl of the target in progress when the run time runs out', async () => {
+      const result = await capture(
+        server.url('/crawl-root'),
+        options({
+          crawl: { enabled: true, strategy: 'links', crawlDelay: 0, respectRobotsTxt: false },
+          maxRunDuration: 5000, // ample for the target even on a loaded machine
+        })
+      );
+      expect(result.run.stopReason).toBe('max-run-duration');
+      expect(result.crawl?.seeds[0]?.stopReason).toBe('interrupted');
+      expect(result.crawl?.pages.map((p) => new URL(p.url).pathname)).toEqual(['/crawl-root']);
+      expect(result.screenshots.map((s) => s.status)).toEqual(['cancelled']);
+      expect(result.durationMs).toBeLessThan(15_000); // the slow page (20 s) was not waited for
+      expect(readManifest(result.manifestPath!).crawl.pages).toHaveLength(1);
     });
   });
 });

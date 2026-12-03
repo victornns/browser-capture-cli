@@ -1,10 +1,12 @@
 import puppeteer, { type Browser, type BrowserContext, type Page } from 'puppeteer';
-import type { ResolvedBrowserSettings } from '../config/types.js';
+import { ENFORCED_BROWSER_ARGS } from '../config/defaults.js';
+import type { NetworkSettings, ResolvedBrowserSettings } from '../config/types.js';
 import { BrowserCaptureError, errorMessage } from '../errors.js';
+import { type PolicyProxy, type PolicyProxyOptions, startPolicyProxy } from '../security/proxy.js';
 
 /**
- * Browser lifecycle. No module-level state: every run owns (or borrows) its browser
- * and always works inside its own isolated browser context.
+ * Browser lifecycle. No module-level state: every run owns (or borrows) its browser and
+ * works in browser contexts it creates and always closes.
  */
 
 export async function launchBrowser(settings: ResolvedBrowserSettings): Promise<Browser> {
@@ -14,7 +16,7 @@ export async function launchBrowser(settings: ResolvedBrowserSettings): Promise<
     return await puppeteer.launch({
       headless: settings.headless,
       executablePath: settings.executablePath,
-      args: [...settings.args],
+      args: [...settings.args, ...ENFORCED_BROWSER_ARGS],
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
@@ -33,36 +35,88 @@ export interface SessionOptions {
   browser?: Browser;
   settings: ResolvedBrowserSettings;
   signal?: AbortSignal;
+  /** Policy proxy overrides (tests). */
+  proxy?: PolicyProxyOptions;
+}
+
+export interface Session {
+  readonly browser: Browser;
+  /**
+   * Creates a fresh browser context (own cookies, storage and cache; downloads denied).
+   * Without `allowPrivateNetwork`, all of its traffic goes through the policy proxy.
+   * Contexts still open when the session ends (or aborts) are closed.
+   */
+  openContext(network: Required<NetworkSettings>): Promise<BrowserContext>;
+  /** Like `openContext`, but the context is closed as soon as `fn` settles. */
+  withContext<T>(
+    network: Required<NetworkSettings>,
+    fn: (context: BrowserContext) => Promise<T>
+  ): Promise<T>;
 }
 
 /**
- * Runs `fn` inside a fresh browser context. The context is always closed, and the
- * browser too when the session launched it — on success, failure or abort.
- * Aborting the signal closes the context, interrupting in-flight page operations.
+ * Runs `fn` with a browser session. Every context it opened is closed, then the browser
+ * when the session launched it, then the policy proxy — on success, failure or abort.
+ * Aborting the signal closes the open contexts, interrupting in-flight page operations.
  */
 export async function withSession<T>(
   options: SessionOptions,
-  fn: (context: BrowserContext) => Promise<T>
+  fn: (session: Session) => Promise<T>
 ): Promise<T> {
   options.signal?.throwIfAborted();
 
   const owned = !options.browser;
   const browser = options.browser ?? (await launchBrowser(options.settings));
-  let context: BrowserContext | undefined;
-  const onAbort = () => {
-    void context?.close().catch(() => undefined);
+  const contexts = new Set<BrowserContext>();
+  let proxy: Promise<PolicyProxy> | undefined;
+  const closeContexts = () =>
+    Promise.all([...contexts].map((context) => context.close().catch(() => undefined)));
+  const onAbort = () => void closeContexts();
+
+  const session: Session = {
+    browser,
+    async openContext(network) {
+      options.signal?.throwIfAborted();
+      let proxyServer: string | undefined;
+      if (!network.allowPrivateNetwork) {
+        proxy ??= startPolicyProxy(options.proxy);
+        proxyServer = (await proxy).url;
+      }
+      const context = await browser.createBrowserContext({
+        downloadBehavior: { policy: 'deny' },
+        ...(proxyServer
+          ? // `<-loopback>` removes Chromium's implicit proxy bypass for localhost.
+            { proxyServer, proxyBypassList: ['<-loopback>'] }
+          : {}),
+      });
+      contexts.add(context);
+      if (options.signal?.aborted) {
+        await context.close().catch(() => undefined);
+        options.signal.throwIfAborted();
+      }
+      return context;
+    },
+    async withContext(network, fn) {
+      const context = await session.openContext(network);
+      try {
+        return await fn(context);
+      } finally {
+        contexts.delete(context);
+        await context.close().catch(() => undefined);
+      }
+    },
   };
 
+  options.signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    context = await browser.createBrowserContext();
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-    const result = await fn(context);
+    const result = await fn(session);
     options.signal?.throwIfAborted();
     return result;
   } finally {
     options.signal?.removeEventListener('abort', onAbort);
-    await context?.close().catch(() => undefined);
+    await closeContexts();
     if (owned) await browser.close().catch(() => undefined);
+    if (proxy) await (await proxy.catch(() => undefined))?.close();
   }
 }
 
@@ -82,6 +136,8 @@ export async function withPage<T>(
   };
   signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    // The signal may have aborted while the page was being created (the listener would never fire).
+    signal?.throwIfAborted();
     return await fn(page);
   } finally {
     signal?.removeEventListener('abort', onAbort);

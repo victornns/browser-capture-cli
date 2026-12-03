@@ -69,6 +69,7 @@ interface CaptureCliOptions extends CommonOptions {
   failFast?: true;
   maxJobs?: number;
   maxRunDuration?: number;
+  shareSession?: true;
 }
 
 interface CrawlCliOptions extends CommonOptions {
@@ -207,6 +208,7 @@ async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO)
     failFast: options.failFast,
     maxJobs: options.maxJobs,
     maxRunDuration: options.maxRunDuration,
+    shareSession: options.shareSession,
     network,
     signal: io.signal,
     onProgress: reporter.onProgress,
@@ -303,7 +305,7 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
       .command('capture')
       .description('capture screenshots of URLs')
       .argument('[urls...]', 'URLs to capture (default: "urls" from the config file)')
-      .option('-o, --output <dir>', 'output directory (default: "output/screenshots")')
+      .option('-o, --output <dir>', 'output directory (default: "output")')
       .option(
         '-v, --viewports <list>',
         `comma-separated presets (${VIEWPORT_NAMES.join(', ')}) and/or custom ` +
@@ -348,6 +350,10 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
         '--max-run-duration <ms>',
         'maximum run duration (default: 3600000)',
         parseNonNegativeInt
+      )
+      .option(
+        '--share-session',
+        'share cookies and storage between all pages of the run (default: isolated per job)'
       )
   ).action(async (urls: string[], options: CaptureCliOptions) => {
     setExitCode(await runCapture(urls, options, io));

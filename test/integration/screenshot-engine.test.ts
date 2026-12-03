@@ -47,6 +47,7 @@ describe('screenshot engine (real Chromium + local server)', () => {
   beforeAll(async () => {
     server = await startServer({
       '/tall': html('Tall', '<div style="height:3000px;background:#ddd">tall</div>'),
+      '/tall?x=1': html('Tall', '<div style="height:3000px;background:#ddd">tall</div>'),
       '/fonts': html(
         'Fonts',
         `<style>@font-face { font-family: Slow; src: url(/slow-font.woff2) format('woff2'); font-display: block; }

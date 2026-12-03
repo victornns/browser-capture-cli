@@ -56,7 +56,11 @@ export interface RunOptions extends TargetSettings {
   config?: BrowserCaptureConfig;
   /** Browser launch settings; override `config.browser`. Ignored when `browser` is given. */
   launch?: BrowserSettings;
-  /** Reuse an existing Puppeteer browser. It is not closed; an isolated context is used. */
+  /**
+   * Reuse an existing Puppeteer browser. It is never closed; the run works in browser contexts
+   * of its own. Without `allowPrivateNetwork`, those contexts use a policy proxy listening on
+   * 127.0.0.1, so the browser must run on the same machine (or network namespace).
+   */
   browser?: Browser;
   /** Aborts the run; open pages and the browser context are closed. */
   signal?: AbortSignal;

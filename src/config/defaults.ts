@@ -95,12 +95,24 @@ export const DEFAULT_RUN_SETTINGS: Readonly<ResolvedRunSettings> = deepFreeze({
   failFast: false,
   maxJobs: 1000,
   maxRunDuration: 3_600_000,
+  shareSession: false,
   browser: {
     headless: true,
     executablePath: undefined,
     args: ['--disable-dev-shm-usage'],
   },
 });
+
+/**
+ * Chromium flags always added at launch, after `browser.args`. WebRTC may only use proxied
+ * connections, so it cannot open UDP sockets that bypass the network policy proxy.
+ */
+export const ENFORCED_BROWSER_ARGS: readonly string[] = Object.freeze([
+  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+]);
+
+/** HTTP statuses of direct captures that are treated as transient (retried). */
+export const TRANSIENT_HTTP_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504]);
 
 /** Bounds for run settings. */
 export const RUN_LIMITS = Object.freeze({

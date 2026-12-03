@@ -1,4 +1,4 @@
-import type { BrowserContext } from 'puppeteer';
+import type { Session } from '../browser/session.js';
 import { crawlFrom } from '../crawler/crawler.js';
 import type { PreparedRun, PreparedTarget } from './run.js';
 import type { CrawlReport } from './types.js';
@@ -24,30 +24,43 @@ export function emptyCrawlReport(): CrawlReport {
   };
 }
 
+export interface CrawlTargetsOptions {
+  /** Aborts: rejects with the abort reason (the report keeps the targets crawled so far). */
+  signal?: AbortSignal;
+  /** Stops early: the target in progress returns its partial result and no other is crawled. */
+  stopSignal?: AbortSignal;
+  /** Filled progressively. */
+  report?: CrawlReport;
+}
+
 /**
- * Crawls the given targets sequentially and merges their results.
- * Pages are deduplicated across targets by final URL (first occurrence wins).
- * @param report filled progressively, so completed targets survive an abort.
+ * Crawls the given targets sequentially, each in its own browser context, and merges their
+ * results. Pages are deduplicated across targets by final URL (first occurrence wins).
  */
 export async function crawlTargets(
   targets: PreparedTarget[],
   run: PreparedRun,
-  context: BrowserContext,
-  signal?: AbortSignal,
-  report: CrawlReport = emptyCrawlReport()
+  session: Session,
+  options: CrawlTargetsOptions = {}
 ): Promise<CrawlReport> {
+  const { signal, stopSignal } = options;
+  const report = options.report ?? emptyCrawlReport();
   const seen = new Set(report.pages.map((page) => page.url));
 
   for (const target of targets) {
     signal?.throwIfAborted();
-    const result = await crawlFrom(target.url, target.settings, {
-      context,
-      guard: run.guard,
-      signal,
-      onPage: (page) => run.emit({ type: 'crawl:page', page }),
-      onError: (failure) => run.emit({ type: 'crawl:error', failure }),
-      onWarning: (warning) => run.emit({ type: 'crawl:warning', warning }),
-    });
+    if (stopSignal?.aborted) break;
+    const result = await session.withContext(target.settings.network, (context) =>
+      crawlFrom(target.url, target.settings, {
+        context,
+        guard: run.guard,
+        signal,
+        stopSignal,
+        onPage: (page) => run.emit({ type: 'crawl:page', page }),
+        onError: (failure) => run.emit({ type: 'crawl:error', failure }),
+        onWarning: (warning) => run.emit({ type: 'crawl:warning', warning }),
+      })
+    );
     const { pages, errors, skipped, warnings, ...summary } = result;
     run.emit({ type: 'crawl:done', summary });
 

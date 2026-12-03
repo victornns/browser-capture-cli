@@ -1,9 +1,12 @@
 import type { CaptureResult, CrawlResult, ProgressEvent } from '../index.js';
+import { redactText } from '../security/redact.js';
 
 /**
- * Terminal output for the CLI. Progress and summaries go to stderr.
+ * Terminal output for the CLI. Progress and summaries go to stderr. Credentials and
+ * sensitive query parameter values in URLs are redacted (CI logs are often shared).
  */
-export function createReporter(write: (text: string) => void) {
+export function createReporter(output: (text: string) => void) {
+  const write = (text: string) => output(redactText(text));
   const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
   return {

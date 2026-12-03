@@ -4,7 +4,9 @@ import * as path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { encodeImage, exportImage } from '../../src/screenshot/export.js';
+import { embedPngXmp, fingerprintXmp, readFingerprint } from '../../src/screenshot/fingerprint.js';
 import { type CapturedImage, readPngSize } from '../../src/screenshot/image.js';
+import { symlinkOrSkip } from '../helpers/files.js';
 
 const QUALITY = { webp: 90, avif: 80 };
 const MAX_PIXELS = 50_000_000;
@@ -31,6 +33,31 @@ describe('encodeImage', () => {
   it('returns the captured PNG untouched', async () => {
     const image = await pngImage(200, 100);
     expect(await encodeImage(image.buffer, 'png', QUALITY, MAX_PIXELS)).toBe(image.buffer);
+  });
+
+  it('embeds the capture fingerprint in every format without altering the pixels', async () => {
+    const image = await pngImage(120, 80);
+    const fingerprint = 'a'.repeat(64);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-fp-'));
+    for (const format of ['png', 'webp', 'avif'] as const) {
+      const data = await encodeImage(image.buffer, format, QUALITY, MAX_PIXELS, fingerprint);
+      const file = path.join(dir, `image.${format}`);
+      fs.writeFileSync(file, data);
+      expect(await readFingerprint(file, format)).toBe(fingerprint);
+      const meta = await sharp(data).metadata();
+      expect([meta.width, meta.height]).toEqual([120, 80]);
+    }
+    // PNG: same decoded pixels as Chromium's original bytes.
+    const tagged = embedPngXmp(image.buffer, fingerprintXmp(fingerprint));
+    const [a, b] = await Promise.all(
+      [image.buffer, tagged].map((buffer) => sharp(buffer).raw().toBuffer())
+    );
+    expect(a!.equals(b!)).toBe(true);
+    // Files without a fingerprint (or unreadable) have none.
+    fs.writeFileSync(path.join(dir, 'plain.png'), image.buffer);
+    expect(await readFingerprint(path.join(dir, 'plain.png'), 'png')).toBeUndefined();
+    expect(await readFingerprint(path.join(dir, 'missing.png'), 'png')).toBeUndefined();
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('encodes WebP and AVIF without resizing', async () => {
@@ -86,15 +113,17 @@ describe('exportImage', () => {
       format,
       relativePath: `index-desktop.${format}`,
       path: path.join(dir, `index-desktop.${format}`),
+      fingerprint: 'f'.repeat(64),
     })),
     quality: QUALITY,
     maxPixels: MAX_PIXELS,
-    existingFiles,
+    policy: () => existingFiles,
   });
 
   it('writes one file per format from the same capture, without intermediate files', async () => {
     const image = await pngImage(400, 300);
-    const files = await exportImage(image, options(['png', 'webp', 'avif']));
+    const { files, aborted } = await exportImage(image, options(['png', 'webp', 'avif']));
+    expect(aborted).toBe(false);
 
     expect(fs.readdirSync(dir).sort()).toEqual([
       'index-desktop.avif',
@@ -109,16 +138,17 @@ describe('exportImage', () => {
         viewport: 'desktop',
         width: 400,
         height: 300,
+        replaced: false,
       });
       expect(file.bytes).toBe(fs.statSync(file.path).size);
+      expect(await readFingerprint(file.path, file.format)).toBe('f'.repeat(64));
     }
-    expect(fs.readFileSync(path.join(dir, 'index-desktop.png')).equals(image.buffer)).toBe(true);
   });
 
   it('reports conversion failures per format and keeps the other files', async () => {
     // WebP and AVIF cannot encode images taller than ~16383 px; PNG can.
     const tall = await pngImage(100, 17_000);
-    const files = await exportImage(tall, options(['png', 'webp', 'avif']));
+    const { files } = await exportImage(tall, options(['png', 'webp', 'avif']));
 
     expect(files.map((f) => [f.format, f.status])).toEqual([
       ['png', 'success'],
@@ -130,32 +160,50 @@ describe('exportImage', () => {
     expect(fs.readdirSync(dir)).toEqual(['index-desktop.png']);
   });
 
-  it('stops when aborted', async () => {
+  it('stops when aborted and reports the files committed before', async () => {
     const image = await pngImage(100, 100);
-    await expect(
-      exportImage(image, { ...options(['png', 'webp']), signal: AbortSignal.abort() })
-    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(
+      await exportImage(image, { ...options(['png', 'webp']), signal: AbortSignal.abort() })
+    ).toEqual({ files: [], aborted: true });
     expect(fs.readdirSync(dir)).toEqual([]);
+
+    const controller = new AbortController();
+    const result = await exportImage(image, {
+      ...options(['png', 'webp', 'avif']),
+      policy: (file) => {
+        if (file.format === 'webp') controller.abort(); // abort while exporting the 2nd file
+        return 'skip';
+      },
+      signal: controller.signal,
+    });
+    expect(result.aborted).toBe(true);
+    expect(result.files.map((f) => [f.format, f.status])).toEqual([['png', 'success']]);
+    expect(fs.readdirSync(dir)).toEqual(['index-desktop.png']);
   });
 
   it('applies the existing-file policy at commit time', async () => {
     fs.writeFileSync(path.join(dir, 'index-desktop.png'), 'existing');
     const image = await pngImage(50, 50);
 
-    const [skipped] = await exportImage(image, options(['png'], 'skip'));
-    expect(skipped).toMatchObject({ status: 'skipped', reason: 'exists' });
-    const [conflict] = await exportImage(image, options(['png'], 'error'));
+    const [skipped] = (await exportImage(image, options(['png'], 'skip'))).files;
+    expect(skipped).toMatchObject({ status: 'skipped', reason: 'exists', bytes: 8 });
+    const [conflict] = (await exportImage(image, options(['png'], 'error'))).files;
     expect(conflict?.status === 'failed' && conflict.error.code).toBe('FILE_EXISTS');
     expect(fs.readFileSync(path.join(dir, 'index-desktop.png'), 'utf8')).toBe('existing');
 
-    const [written] = await exportImage(image, options(['png'], 'overwrite'));
-    expect(written?.status).toBe('success');
-    expect(fs.readFileSync(path.join(dir, 'index-desktop.png')).equals(image.buffer)).toBe(true);
+    const [written] = (await exportImage(image, options(['png'], 'overwrite'))).files;
+    expect(written).toMatchObject({ status: 'success', replaced: true });
+    const saved = fs.readFileSync(path.join(dir, 'index-desktop.png'));
+    expect(readPngSize(saved)).toEqual({ width: 50, height: 50 });
   });
 
-  it('refuses to replace symbolic links', async () => {
-    fs.symlinkSync(path.join(os.tmpdir(), 'bc-elsewhere.png'), path.join(dir, 'index-desktop.png'));
-    const [file] = await exportImage(await pngImage(50, 50), options(['png'], 'overwrite'));
+  it('refuses to replace symbolic links', async (ctx) => {
+    symlinkOrSkip(
+      path.join(os.tmpdir(), 'bc-elsewhere.png'),
+      path.join(dir, 'index-desktop.png'),
+      ctx
+    );
+    const [file] = (await exportImage(await pngImage(50, 50), options(['png'], 'overwrite'))).files;
     expect(file?.status === 'failed' && file.error.code).toBe('OUTPUT_PATH_REJECTED');
   });
 });

@@ -239,7 +239,7 @@ describe('crawler (real Chromium + local servers)', () => {
 
       const timed = await crawl(
         site.url('/'),
-        options({ strategy: 'links', crawlDelay: 3000, maxDuration: 1500 })
+        options({ strategy: 'links', crawlDelay: 8000, maxDuration: 4000 })
       );
       expect(timed.seeds[0]?.stopReason).toBe('max-duration');
       expect(timed.pages).toHaveLength(1);

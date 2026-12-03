@@ -6,6 +6,7 @@ export type OperationErrorCode =
   | 'BLOCKED_URL'
   | 'NAVIGATION_FAILED'
   | 'HTTP_ERROR'
+  | 'UNSUPPORTED_CONTENT_TYPE'
   | 'SELECTOR_TIMEOUT'
   | 'CAPTURE_FAILED'
   | 'EXPORT_FAILED'
@@ -38,22 +39,27 @@ export type ThrownErrorCode = 'INVALID_CONFIG' | 'INVALID_INPUT' | 'BROWSER_LAUN
 export interface OperationError {
   code: OperationErrorCode;
   message: string;
+  /** HTTP status of the response, for `HTTP_ERROR`. */
+  status?: number;
 }
 
 /**
- * Base class for errors raised by browser-capture.
+ * Base class for errors raised by Browser Capture.
  */
 export class BrowserCaptureError extends Error {
   readonly code: OperationErrorCode | ThrownErrorCode;
+  /** HTTP status, for `HTTP_ERROR`. */
+  readonly status?: number;
 
   constructor(
     message: string,
     code: OperationErrorCode | ThrownErrorCode,
-    options?: { cause?: unknown }
+    options?: { cause?: unknown; status?: number }
   ) {
     super(message, options);
     this.name = 'BrowserCaptureError';
     this.code = code;
+    if (options?.status !== undefined) this.status = options.status;
   }
 }
 
@@ -89,6 +95,7 @@ const OPERATION_CODES: ReadonlySet<string> = new Set<OperationErrorCode>([
   'BLOCKED_URL',
   'NAVIGATION_FAILED',
   'HTTP_ERROR',
+  'UNSUPPORTED_CONTENT_TYPE',
   'SELECTOR_TIMEOUT',
   'CAPTURE_FAILED',
   'EXPORT_FAILED',
@@ -99,7 +106,11 @@ const OPERATION_CODES: ReadonlySet<string> = new Set<OperationErrorCode>([
 
 export function toOperationError(error: unknown, fallback: OperationErrorCode): OperationError {
   if (error instanceof BrowserCaptureError && OPERATION_CODES.has(error.code)) {
-    return { code: error.code as OperationErrorCode, message: error.message };
+    return {
+      code: error.code as OperationErrorCode,
+      message: error.message,
+      ...(error.status !== undefined ? { status: error.status } : {}),
+    };
   }
   return { code: fallback, message: errorMessage(error) };
 }

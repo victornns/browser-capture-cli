@@ -96,9 +96,11 @@ export interface CrawlWarning {
  * - `completed`: nothing left to crawl.
  * - `max-pages`: `maxPages` valid pages reached with URLs still queued.
  * - `max-duration`: `maxDuration` elapsed.
+ * - `interrupted`: the capture run was stopped (`maxRunDuration`, fail-fast) during the crawl;
+ *   the pages found so far are kept.
  * (An aborted crawl rejects with an AbortError instead.)
  */
-export type CrawlStopReason = 'completed' | 'max-pages' | 'max-duration';
+export type CrawlStopReason = 'completed' | 'max-pages' | 'max-duration' | 'interrupted';
 
 /** robots.txt handling for a target: `unavailable` (5xx/network error) disallows discovery. */
 export type RobotsStatus = 'found' | 'not-found' | 'unavailable' | 'disabled';
