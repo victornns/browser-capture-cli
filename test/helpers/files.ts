@@ -1,6 +1,19 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+/**
+ * Removes a temporary test directory, best effort. On Windows a file that Sharp or Chromium has
+ * not released yet makes `rm` fail with EPERM/EBUSY: that is retried briefly and then ignored,
+ * because a leftover directory in the OS temp folder must not fail the test that used it.
+ */
+export function removeTempDir(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch {
+    // Left for the OS (or the CI runner) to clean up.
+  }
+}
+
 /** Files under `dir`, relative with forward slashes, sorted. Manifests excluded unless asked. */
 export function listFiles(dir: string, options: { manifests?: boolean } = {}): string[] {
   if (!fs.existsSync(dir)) return [];

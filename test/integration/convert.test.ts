@@ -7,7 +7,7 @@ import { runCli } from '../../src/cli/program.js';
 import { parseConvertOptions } from '../../src/config/schema.js';
 import { resolveConvertSettings } from '../../src/config/resolve.js';
 import { convert, type ConvertResult, InputError } from '../../src/index.js';
-import { listFiles, symlinkOrSkip } from '../helpers/files.js';
+import { listFiles, removeTempDir, symlinkOrSkip } from '../helpers/files.js';
 
 /** Image conversion needs neither Chromium nor a server. */
 describe('convert()', () => {
@@ -44,7 +44,7 @@ describe('convert()', () => {
       .toFile(path.join(src, 'example.com', 'about', 'mobile-420@2x-fullpage.png'));
   });
 
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(dir));
 
   const ok = (result: ConvertResult) => {
     expect(result.rejected).toEqual([]);
@@ -489,7 +489,7 @@ describe('convert()', () => {
         for (const absolute of [dir, root, outside]) expect(text).not.toContain(absolute);
       } finally {
         process.chdir(cwd);
-        fs.rmSync(outside, { recursive: true, force: true });
+        removeTempDir(outside);
       }
     });
 
@@ -611,7 +611,7 @@ describe('browser-capture convert (CLI)', () => {
       .png()
       .toFile(path.join(dir, 'in', 'sub', 'b.png'));
   });
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(dir));
 
   it('documents the command and its defaults in --help', async () => {
     const { code, stdout } = await cli(['convert', '--help']);

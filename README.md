@@ -30,7 +30,7 @@ Capture individual pages or discover entire websites, generate responsive screen
 - Concurrent capture, automatic retries, and graceful cancellation.
 - Deterministic file naming and organized output directories.
 - Execution manifests with capture metadata and results.
-- Isolated browser sessions and network security controls (see [SECURITY.md](SECURITY.md)).
+- Isolated browser sessions and network security controls (see [Network policy](ARCHITECTURE.md#network-policy)).
 
 ## Getting started
 
@@ -789,7 +789,7 @@ export default defineConfig({
 | Symptom | Cause and fix |
 | --- | --- |
 | Chrome cannot be found | Run `npx puppeteer browsers install chrome` (on Linux add `--install-deps`). |
-| Chromium fails to start on Linux with a sandbox or user-namespace error (Ubuntu 23.10+) | Unprivileged user namespaces are restricted. Allow them for the session with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, as the CI workflow does. Do not disable the sandbox; see [SECURITY.md](SECURITY.md). |
+| Chromium fails to start on Linux with a sandbox or user-namespace error (Ubuntu 23.10+) | Unprivileged user namespaces are restricted. Allow them for the session with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, as the CI workflow does. Do not disable the sandbox. |
 | `BLOCKED_URL` for `localhost` or an internal address | Private networks are blocked by default. Add `--allow-private-network` for trusted targets. |
 | A run reports files as skipped and nothing changed | `existingFiles: skip` keeps files with matching settings. Use `--existing overwrite` to capture an updated site. |
 | `PAGE_TRUNCATED` warning | The page exceeds `limits.maxHeight` or `limits.maxPixels`. Raise the limits or lower the capture scale. |
@@ -800,8 +800,6 @@ export default defineConfig({
 ## More documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): modules, capture pipeline, and design rules.
-- [SECURITY.md](SECURITY.md): threat model, network policy, and running untrusted URLs.
-- [CONTRIBUTING.md](CONTRIBUTING.md): development setup, checks, and conventions.
 
 ## License
 

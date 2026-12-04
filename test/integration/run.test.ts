@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { capture, type CaptureOptions, type ProgressEvent } from '../../src/index.js';
-import { hostDir, listFiles } from '../helpers/files.js';
+import { hostDir, listFiles, removeTempDir } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
 
 /**
@@ -69,7 +69,7 @@ describe('capture runs (real Chromium + local server)', () => {
     flakyUntil = 0;
   });
 
-  afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(outputDir));
 
   describe('queue', () => {
     it('runs jobs with bounded concurrency (default 2)', async () => {

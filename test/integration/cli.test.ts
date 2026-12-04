@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../src/cli/program.js';
-import { hostDir, listFiles } from '../helpers/files.js';
+import { hostDir, listFiles, removeTempDir } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
 
 const execFileAsync = promisify(execFile);
@@ -47,7 +47,7 @@ describe('CLI', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-cli-'));
   });
 
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(dir));
 
   describe('help, version and usage errors', () => {
     it('prints help with both commands (exit 0)', async () => {

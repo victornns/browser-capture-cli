@@ -14,6 +14,7 @@ import { defineConfig, parseConfig } from '../../src/config/schema.js';
 import type { BrowserCaptureConfig } from '../../src/config/types.js';
 import { ConfigError, InputError } from '../../src/errors.js';
 import { parseUrlList, readUrlFile } from '../../src/input/url-file.js';
+import { removeTempDir } from '../helpers/files.js';
 
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object') {
@@ -234,7 +235,7 @@ describe('loadConfig', () => {
   });
 
   afterAll(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it('loads JSON files', async () => {
@@ -286,7 +287,7 @@ describe('URL list input', () => {
       await expect(readUrlFile('urls.txt', dir)).resolves.toEqual(['https://a.com/']);
       await expect(readUrlFile('missing.txt', dir)).rejects.toThrow(InputError);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 });

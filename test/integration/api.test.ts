@@ -13,7 +13,7 @@ import {
   type ProgressEvent,
   type ScreenshotSuccess,
 } from '../../src/index.js';
-import { hostDir, listFiles } from '../helpers/files.js';
+import { hostDir, listFiles, removeTempDir } from '../helpers/files.js';
 import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
 
 const PRIVATE_NETWORK: CaptureOptions = { network: { allowPrivateNetwork: true } };
@@ -53,7 +53,7 @@ describe('public API (real Chromium + local server)', () => {
     server.hits.length = 0;
   });
 
-  afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(outputDir));
 
   describe('capture()', () => {
     it('captures a single URL with the defaults: four presets at 2×, lossless PNG and WebP', async () => {

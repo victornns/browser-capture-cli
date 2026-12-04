@@ -158,7 +158,7 @@ crawlFrom(target, settings)                       deadline = start + maxDuration
 
 ## Network policy
 
-Three layers (details and residual risks in [SECURITY.md](SECURITY.md)):
+Three layers:
 
 1. `security/network.ts` (`NetworkGuard`): target URLs before launch and every request intercepted by Puppeteer
    (main frame, redirect hops, subresources, iframes). Non-web protocols are blocked (`data:`, `blob:`, `about:`

@@ -6,6 +6,7 @@ import puppeteer, { type Browser } from 'puppeteer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { capture, type CrawlOptions, type CrawlSettings, crawl } from '../../src/index.js';
 import { html, type Route, startServer, type TestServer } from '../helpers/server.js';
+import { removeTempDir } from '../helpers/files.js';
 
 const links = (...hrefs: string[]) => hrefs.map((h) => `<a href="${h}">${h}</a>`).join(' ');
 const pathsOf = (urls: string[]) => urls.map((u) => new URL(u).pathname + new URL(u).search);
@@ -455,7 +456,7 @@ describe('crawler (real Chromium + local servers)', () => {
         expect(result.ok).toBe(false); // crawl errors (404/500) are reported
         expect(result.stats.filesWritten).toBe(captured.length);
       } finally {
-        fs.rmSync(output, { recursive: true, force: true });
+        removeTempDir(output);
       }
     });
   });

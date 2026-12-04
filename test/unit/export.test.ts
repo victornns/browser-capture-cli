@@ -12,7 +12,7 @@ import {
 } from '../../src/screenshot/export.js';
 import { embedPngXmp, fingerprintXmp, readFingerprint } from '../../src/screenshot/fingerprint.js';
 import { type CapturedImage, readPngSize } from '../../src/screenshot/image.js';
-import { symlinkOrSkip } from '../helpers/files.js';
+import { removeTempDir, symlinkOrSkip } from '../helpers/files.js';
 
 const QUALITY: { webp: number | 'lossless'; avif: number; jpeg: number } = {
   webp: 'lossless',
@@ -67,7 +67,7 @@ describe('encodeImage', () => {
     fs.writeFileSync(path.join(dir, 'plain.png'), image.buffer);
     expect(await readFingerprint(path.join(dir, 'plain.png'), 'png')).toBeUndefined();
     expect(await readFingerprint(path.join(dir, 'missing.png'), 'png')).toBeUndefined();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it('encodes WebP and AVIF without resizing', async () => {
@@ -165,7 +165,7 @@ describe('planExistingFiles', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   const fingerprint = 'a'.repeat(64);
@@ -218,7 +218,7 @@ describe('exportImage', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   const options = (

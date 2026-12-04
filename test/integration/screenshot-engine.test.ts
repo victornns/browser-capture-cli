@@ -10,7 +10,7 @@ import {
   type FileSuccess,
   type ScreenshotOutcome,
 } from '../../src/index.js';
-import { hostDir, listFiles } from '../helpers/files.js';
+import { hostDir, listFiles, removeTempDir } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
 
 /** Height (CSS px) of the `/grow` page: tests change it between runs. */
@@ -147,7 +147,7 @@ describe('screenshot engine (real Chromium + local server)', () => {
     server.requests.length = 0;
   });
 
-  afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(outputDir));
 
   describe('formats', () => {
     it('exports valid PNG, WebP and AVIF from a single capture per URL × viewport', async () => {

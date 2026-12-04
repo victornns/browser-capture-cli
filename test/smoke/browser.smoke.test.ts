@@ -11,6 +11,7 @@ import { OutputRegistry } from '../../src/screenshot/naming.js';
 import { takeScreenshot } from '../../src/screenshot/screenshot.js';
 import { createNetworkGuard } from '../../src/security/network.js';
 import { html, pngSize, startServer, type TestServer } from '../helpers/server.js';
+import { removeTempDir } from '../helpers/files.js';
 
 /**
  * Smoke test against a real Chromium instance and a local HTTP server.
@@ -56,7 +57,7 @@ describe('Chromium smoke test', () => {
   afterAll(async () => {
     await browser?.close().catch(() => undefined);
     await server?.close();
-    fs.rmSync(outputDir, { recursive: true, force: true });
+    removeTempDir(outputDir);
   });
 
   it('launches Chromium', async () => {

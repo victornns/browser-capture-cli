@@ -11,7 +11,7 @@ import {
   resolveOutputPath,
 } from '../../src/security/output.js';
 import { validateTargetUrl } from '../../src/security/url.js';
-import { symlinkOrSkip } from '../helpers/files.js';
+import { removeTempDir, symlinkOrSkip } from '../helpers/files.js';
 
 const BLOCK = { allowPrivateNetwork: false };
 const ALLOW_PRIVATE = { allowPrivateNetwork: true };
@@ -171,7 +171,7 @@ describe('output confinement and safe writes', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it('resolves validated relative paths inside the output directory', () => {
@@ -210,7 +210,7 @@ describe('output confinement and safe writes', () => {
       });
       expect(fs.readdirSync(outside)).toEqual([]);
     } finally {
-      fs.rmSync(outside, { recursive: true, force: true });
+      removeTempDir(outside);
     }
   });
 
