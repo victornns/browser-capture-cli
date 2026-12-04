@@ -1,4 +1,9 @@
-import { FORMAT_EXTENSIONS, VIEWPORT_NAMES, VIEWPORTS } from '../config/defaults.js';
+import {
+  FORMAT_EXTENSIONS,
+  PRESET_DEVICE_SCALE_FACTOR,
+  VIEWPORT_NAMES,
+  VIEWPORTS,
+} from '../config/defaults.js';
 import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
 
 /**
@@ -131,46 +136,77 @@ export function captureBaseName(variant: CaptureVariant): string {
   return `${viewport.name.toLowerCase()}-${size}${scale}${mode}${scheme}`;
 }
 
-/**
- * A preset capture name, optionally prefixed (`<prefix>-`); group 2 keeps its mode/scheme markers.
- * The height is optional (full-page names have none) and `-fullpage` may be absent: names written
- * before full-page captures were marked (`desktop-1440x900@2x`) are still recognized.
- */
-const CAPTURE_NAME = new RegExp(
-  `^(?:(.+?)-)?(?:${VIEWPORT_NAMES.join('|')})-\\d+(?:x\\d+)?(?:@\\d+(?:\\.\\d+)?x)?` +
-    '(?:-out\\d+(?:\\.\\d+)?x)?((?:-fullpage|-viewport)?(?:-dark)?)$'
-);
+const NUMBER = '\\d+(?:\\.\\d+)?';
+const PRESETS = VIEWPORT_NAMES.join('|');
 
-/** Preset that an image of `width` physical pixels belongs to: the smallest one that holds it. */
-export function viewportForWidth(width: number): Viewport {
+/** `<viewport>-<width>[x<height>][@<dpr>x][-out<scale>x]-fullpage|-viewport[-dark]`, any viewport. */
+const MARKED_CAPTURE = new RegExp(
+  `^(.+?)-\\d+(?:x\\d+)?(?:@(${NUMBER})x)?(?:-out(${NUMBER})x)?-(fullpage|viewport)(-dark)?$`
+);
+/** Names written before capture modes were marked (presets only): `desktop-1440x900@2x[-viewport]`. */
+const LEGACY_CAPTURE = new RegExp(
+  `^(?:(.+?)-)?(?:${PRESETS})-\\d+x\\d+(?:@(${NUMBER})x)?(?:-out(${NUMBER})x)?(-viewport)?(-dark)?$`
+);
+const TRAILING_PRESET = new RegExp(`(?:^|-)(?:${PRESETS})$`);
+
+interface CaptureName {
+  /** What precedes the viewport part (a preset name is dropped: it is chosen again). */
+  prefix: string;
+  /** Pixels per CSS pixel of the file: its output scale, else its capture scale, else 1. */
+  scale: number;
+  /** `-viewport` and `-dark` markers to keep (`-fullpage` is dropped). */
+  markers: string;
+}
+
+/** Reads a file name written by `capture` (see {@link captureBaseName}); `undefined` for others. */
+function parseCaptureName(stem: string): CaptureName | undefined {
+  const marked = MARKED_CAPTURE.exec(stem);
+  if (marked) {
+    const [, viewport, dpr, out, mode, dark] = marked;
+    return {
+      prefix: viewport!.replace(TRAILING_PRESET, ''),
+      scale: Number(out ?? dpr ?? 1),
+      markers: (mode === 'viewport' ? '-viewport' : '') + (dark ?? ''),
+    };
+  }
+  const legacy = LEGACY_CAPTURE.exec(stem);
+  if (!legacy) return undefined;
+  const [, prefix, dpr, out, viewport, dark] = legacy;
+  return {
+    prefix: prefix ?? '',
+    scale: Number(out ?? dpr ?? 1),
+    markers: (viewport ?? '') + (dark ?? ''),
+  };
+}
+
+/**
+ * Preset that an image of `width` physical pixels belongs to at `scale`: the smallest one whose
+ * CSS width holds `width / scale`, or the largest one.
+ */
+export function viewportForWidth(width: number, scale = PRESET_DEVICE_SCALE_FACTOR): Viewport {
   const presets = Object.values(VIEWPORTS);
-  return (
-    presets.find((preset) => width <= preset.width * preset.deviceScaleFactor) ?? presets.at(-1)!
-  );
+  return presets.find((preset) => width / scale <= preset.width) ?? presets.at(-1)!;
 }
 
 /**
  * File name of a converted image, following the capture convention
- * `<name>-<viewport>-<width>x<height>@2x`, e.g. `hero.png` (2880×1800) → `hero-desktop-1440x900@2x`.
- * The viewport is the smallest preset whose physical width (CSS width × 2) holds the image,
- * or the largest one for wider images. Width and height are CSS pixels at the preset scale: the
- * height is known here, so (as in `-viewport` names) it is the height of the image, and there
- * is no `-fullpage` marker.
- * A source already named like a capture (`desktop-1440@2x-fullpage-dark`) is not prefixed again;
- * its `-viewport` / `-dark` markers are kept, and `-fullpage` is dropped.
+ * `<name>-<viewport>-<width>x<height>[@<scale>x]`, e.g. `hero.png` (2880×1800) →
+ * `hero-desktop-1440x900@2x`. Width and height are the CSS pixels of the image at its scale: the
+ * height is known here, so (as in `-viewport` names) it is the height of the image, and there is
+ * no `-fullpage` marker. The viewport is the smallest preset whose CSS width holds the image.
+ *
+ * The scale of an ordinary image is unknown and taken as 2. A source written by `capture` states
+ * it, so it is kept: `desktop-1440@2x-out1x-fullpage` (1440 px wide) → `desktop-1440x…` (1×).
+ * Such a source is not prefixed again (a custom viewport name stays as the prefix, a preset name
+ * is replaced); its `-viewport` / `-dark` markers are kept, and `-fullpage` is dropped.
  */
 export function convertBaseName(stem: string, width: number, height: number): string {
-  const { name, deviceScaleFactor } = viewportForWidth(width);
-  const match = CAPTURE_NAME.exec(stem);
-  const css = {
-    width: Math.max(1, Math.round(width / deviceScaleFactor)),
-    height: Math.max(1, Math.round(height / deviceScaleFactor)),
-  };
-  const capture =
-    `${name}-${css.width}x${css.height}` + scaleSuffix(deviceScaleFactor, deviceScaleFactor);
-  const base = match ? match[1] : stem;
-  const markers = match ? match[2]!.replace(/^-fullpage/, '') : '';
-  return `${base ? `${base}-` : ''}${capture}${markers}`;
+  const capture = parseCaptureName(stem);
+  const scale = capture?.scale ?? PRESET_DEVICE_SCALE_FACTOR;
+  const css = (pixels: number) => Math.max(1, Math.round(pixels / scale));
+  const size = `${viewportForWidth(width, scale).name}-${css(width)}x${css(height)}`;
+  const base = capture ? capture.prefix : stem;
+  return `${base ? `${base}-` : ''}${size}${scaleSuffix(scale, scale)}${capture?.markers ?? ''}`;
 }
 
 export interface OutputPlan {

@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   capture,
   type CaptureOptions,
@@ -146,6 +146,8 @@ describe('screenshot engine (real Chromium + local server)', () => {
     server.hits.length = 0;
     server.requests.length = 0;
   });
+
+  afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
 
   describe('formats', () => {
     it('exports valid PNG, WebP and AVIF from a single capture per URL × viewport', async () => {

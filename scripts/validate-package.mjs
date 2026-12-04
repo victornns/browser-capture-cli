@@ -58,7 +58,6 @@ try {
     'package.json',
     'README.md',
     'LICENSE',
-    'CHANGELOG.md',
     'dist/index.js',
     'dist/index.d.ts',
     'dist/cli/main.js',
@@ -66,11 +65,8 @@ try {
     check(files.includes(required), `tarball contains ${required}`);
   }
   check(
-    files.every(
-      (file) =>
-        file === 'package.json' || /^(dist\/|README\.md$|LICENSE$|CHANGELOG\.md$)/.test(file)
-    ),
-    'tarball contains only dist/, README.md, CHANGELOG.md, LICENSE and package.json'
+    files.every((file) => file === 'package.json' || /^(dist\/|README\.md$|LICENSE$)/.test(file)),
+    'tarball contains only dist/, README.md, LICENSE and package.json'
   );
   check(!files.some((file) => file.endsWith('.test.js') || file.includes('/test/')), 'no tests');
   check(

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type {
+  CaptureResult,
   ConvertImageResult,
+  CrawlResult,
   FileResult,
   ProgressEvent,
   ScreenshotOutcome,
   ViewportSize,
 } from '../../src/index.js';
-import { createReporter, describeExports, describeViewport } from '../../src/cli/reporter.js';
+import {
+  createReporter,
+  describeExports,
+  describeOutcomes,
+  describeViewport,
+} from '../../src/cli/reporter.js';
 
 const URL_ = 'https://m2bpro.com.br/';
 
@@ -238,5 +245,61 @@ describe('progress of a conversion', () => {
     expect(lines({ status: 'skipped', files: [skipped] })).toBe(
       '[1/2] (50%) /in/a.png (1 existing file(s) kept) SKIPPED: already converted\n'
     );
+  });
+});
+
+describe('summaries', () => {
+  const none = { succeeded: 0, skipped: 0, failed: 0, partial: 0, cancelled: 0 };
+  const capture = (stats: Partial<CaptureResult['stats']>): string => {
+    let text = '';
+    createReporter((chunk) => (text += chunk)).captureSummary({
+      outputDir: '/out',
+      run: { id: 'r', stopReason: 'completed', warnings: [] },
+      durationMs: 1200,
+      stats: {
+        ...none,
+        screenshots: 0,
+        files: 0,
+        filesWritten: 0,
+        filesSkipped: 0,
+        retries: 0,
+        warnings: 0,
+        rejected: 0,
+        ...stats,
+      },
+    } as unknown as CaptureResult);
+    return text;
+  };
+
+  it('counts files kept by skip as ok, and details only what is not plain success', () => {
+    expect(describeOutcomes({ ...none, succeeded: 4 }, 4)).toBe('4/4 ok');
+    expect(describeOutcomes({ ...none, skipped: 2 }, 2)).toBe('2/2 ok (2 skipped)');
+    expect(
+      describeOutcomes({ succeeded: 1, skipped: 0, failed: 5, partial: 1, cancelled: 1 }, 6)
+    ).toBe('1/6 ok (1 partial, 3 failed, 1 cancelled)');
+  });
+
+  it('does not report a run where everything was kept as zero successes', () => {
+    expect(capture({ screenshots: 2, skipped: 2, files: 4, filesSkipped: 4 })).toBe(
+      '\nScreenshots: 2/2 ok (2 skipped), files: 0/4 written (4 kept) in 1.2s\nOutput: /out\n'
+    );
+  });
+
+  it('says so when nothing ran, without empty counts or an output directory', () => {
+    expect(capture({ rejected: 2 })).toBe('\nNo screenshots taken, 2 URL(s) rejected in 1.2s\n');
+  });
+
+  it('counts skipped crawl URLs like the per-target lines, not only the listed ones', () => {
+    let text = '';
+    createReporter((chunk) => (text += chunk)).crawlSummary({
+      pages: [{}, {}],
+      errors: [{}],
+      skipped: [{}, {}], // only some reasons are listed one by one
+      warnings: [],
+      rejected: [],
+      durationMs: 500,
+      stats: { skipped: { 'non-html': 2, 'out-of-scope': 1, 'path-filter': 1, duplicate: 9 } },
+    } as unknown as CrawlResult);
+    expect(text).toBe('\nCrawl: 2 page(s) found, 1 error(s), 4 skipped in 0.5s\n');
   });
 });

@@ -37,6 +37,14 @@ export const VIEWPORT_NAMES = Object.keys(VIEWPORTS) as ViewportName[];
 
 export const IMAGE_FORMATS: readonly ImageFormat[] = Object.freeze(['png', 'webp', 'avif', 'jpeg']);
 
+/** Name of each format in messages. */
+export const FORMAT_LABELS: Readonly<Record<ImageFormat, string>> = Object.freeze({
+  png: 'PNG',
+  webp: 'WebP',
+  avif: 'AVIF',
+  jpeg: 'JPEG',
+});
+
 /** File extension written for each format (`jpeg` files use `.jpg`). */
 export const FORMAT_EXTENSIONS: Readonly<Record<ImageFormat, string>> = Object.freeze({
   png: 'png',

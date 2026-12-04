@@ -53,7 +53,7 @@ capture(targets, options)
 `convert()` needs no browser or network. Inputs (files, directories; recursive scan skips the output directory and
 symlinks) are filtered by `sourceFormats` (file extension, `SOURCE_EXTENSIONS`; a non-matching explicit file is
 rejected, a non-matching file in a directory is ignored) and become jobs with a planned output via `OutputRegistry.planFile()` (structure mirrored for directories;
-name from `convertBaseName()`, `<name>-<viewport>-<w>x<h>@2x` with the preset picked from the image width (the height is the image's; capture names with `-fullpage`/`-viewport`, or from earlier versions, are recognized and not prefixed again);
+name from `convertBaseName()`, `<name>-<viewport>-<w>x<h>[@<scale>x]`: CSS size of each written file (formats cropped to their maximum dimension get their own name), scale 2 for ordinary images and the stated scale for capture names (`-fullpage`/`-viewport` with any viewport, or preset names from earlier versions), which are not prefixed again;
 numeric suffix + `FILENAME_COLLISION` on clashes). Per job: read source → fingerprint = SHA-256 of
 (source content, format, quality, resize) → `checkExisting` (same policy code as capture) → one Sharp decode →
 `exportImage` with an `ImageTransform` (`transformedSize()` computes the proportional box fit, never enlarging
@@ -153,8 +153,8 @@ crawlFrom(target, settings)                       deadline = start + maxDuration
 - **Results over exceptions.** Per-URL failures are returned with an error code; only invalid configuration,
   missing input and browser launch failures throw.
 - **Single source of defaults** in `config/defaults.ts`; precedence is implemented once in `config/resolve.ts`.
-- **CLI = API consumer.** `src/cli` uses the library through `src/index.ts` (plus the internal redaction helper
-  for its terminal output).
+- **CLI = API consumer.** `src/cli` uses the library through `src/index.ts`, plus three internal read-only helpers:
+  the redaction of its terminal output, the package version and the viewport bounds (so flag errors name the flag).
 
 ## Network policy
 
@@ -183,7 +183,7 @@ URL, error and warning and stores only relative paths; the CLI reporter applies 
 
 ESM-only (`"type": "module"`), `exports["."]` → `dist/index.js` + `dist/index.d.ts`, single bin
 `browser-capture` → `dist/cli/main.js`. On Node.js 24, CommonJS consumers can `require()` the package. The tarball
-contains `dist/`, `README.md`, `CHANGELOG.md`, `LICENSE` and `package.json` only; `scripts/validate-package.mjs` checks it in a
+contains `dist/`, `README.md`, `LICENSE` and `package.json` only; `scripts/validate-package.mjs` checks it in a
 clean consumer project (ESM, CJS, TypeScript ESM/CJS with `skipLibCheck: false`, CLI, real capture).
 
 `.github/workflows/ci.yml` runs type check, lint, format check, tests (real Chromium and Sharp), build and package

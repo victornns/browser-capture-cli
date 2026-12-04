@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import puppeteer, { type Browser } from 'puppeteer';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   capture,
   type CaptureOptions,
@@ -52,6 +52,8 @@ describe('public API (real Chromium + local server)', () => {
     outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-api-'));
     server.hits.length = 0;
   });
+
+  afterEach(() => fs.rmSync(outputDir, { recursive: true, force: true }));
 
   describe('capture()', () => {
     it('captures a single URL with the defaults: four presets at 2×, lossless PNG and WebP', async () => {

@@ -16,8 +16,7 @@
     "browser-capture": "dist/cli/main.js"
   },
   "files": [
-    "dist",
-    "CHANGELOG.md"
+    "dist"
   ],
   "sideEffects": false,
   "scripts": {

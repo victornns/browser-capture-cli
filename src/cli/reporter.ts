@@ -38,6 +38,32 @@ export function describeExports(
   return [...groups].map(([size, formats]) => `${size} [${formats.join(', ')}]`).join(', ');
 }
 
+/**
+ * Outcome counts of a run: `4/4 ok`, `2/2 ok (2 skipped)`, `1/6 ok (1 partial, 4 failed)`.
+ * Items kept by `existingFiles: skip` are up to date, so they count as ok.
+ */
+export function describeOutcomes(
+  stats: { succeeded: number; skipped: number; failed: number; partial: number; cancelled: number },
+  total: number
+): string {
+  const failed = stats.failed - stats.partial - stats.cancelled;
+  const details = [
+    stats.skipped ? `${stats.skipped} skipped` : '',
+    stats.partial ? `${stats.partial} partial` : '',
+    failed ? `${failed} failed` : '',
+    stats.cancelled ? `${stats.cancelled} cancelled` : '',
+  ].filter(Boolean);
+  const ok = stats.succeeded + stats.skipped;
+  return `${ok}/${total} ok${details.length ? ` (${details.join(', ')})` : ''}`;
+}
+
+/** Skipped URLs per reason, without duplicates (every link to a known URL is one). */
+function skippedByReason(skipped: Partial<Record<string, number>>): Array<[string, number]> {
+  return Object.entries(skipped).flatMap(([reason, count]) =>
+    reason !== 'duplicate' && count ? [[reason, count] as [string, number]] : []
+  );
+}
+
 /** The files a run wrote (success), with their dimensions. */
 function writtenFiles(files: ReadonlyArray<FileResult | ConvertFileResult>) {
   return files.flatMap((file) =>
@@ -83,8 +109,7 @@ export function createReporter(output: (text: string) => void) {
           break;
         case 'crawl:done': {
           const { summary } = event;
-          const skipped = Object.entries(summary.stats.skipped)
-            .filter(([reason]) => reason !== 'duplicate')
+          const skipped = skippedByReason(summary.stats.skipped)
             .map(([reason, count]) => `${reason} ${count}`)
             .join(', ');
           write(
@@ -123,19 +148,20 @@ export function createReporter(output: (text: string) => void) {
 
     captureSummary(result: CaptureResult): void {
       const { stats } = result;
+      const ran = stats.screenshots > 0;
       write(
-        `\nScreenshots: ${stats.succeeded}/${stats.screenshots} succeeded` +
-          (stats.partial ? ` (${stats.partial} partial)` : '') +
-          (stats.skipped ? `, ${stats.skipped} skipped` : '') +
-          (stats.cancelled ? `, ${stats.cancelled} cancelled` : '') +
-          `, files: ${stats.filesWritten}/${stats.files} written` +
-          (stats.filesSkipped ? ` (${stats.filesSkipped} kept)` : '') +
+        (ran
+          ? `\nScreenshots: ${describeOutcomes(stats, stats.screenshots)}` +
+            `, files: ${stats.filesWritten}/${stats.files} written` +
+            (stats.filesSkipped ? ` (${stats.filesSkipped} kept)` : '')
+          : '\nNo screenshots taken') +
           (stats.retries ? `, ${stats.retries} retr${stats.retries === 1 ? 'y' : 'ies'}` : '') +
           (result.run.stopReason !== 'completed' ? `, stopped: ${result.run.stopReason}` : '') +
           (stats.warnings ? `, ${stats.warnings} with warnings` : '') +
           (stats.rejected ? `, ${stats.rejected} URL(s) rejected` : '') +
           (result.crawl?.errors.length ? `, ${result.crawl.errors.length} crawl error(s)` : '') +
-          ` in ${seconds(result.durationMs)}\nOutput: ${result.outputDir}\n`
+          ` in ${seconds(result.durationMs)}\n` +
+          (ran ? `Output: ${result.outputDir}\n` : '')
       );
       for (const warning of result.run.warnings)
         write(`warning ${warning.code}: ${warning.message}\n`);
@@ -174,26 +200,29 @@ export function createReporter(output: (text: string) => void) {
 
     convertSummary(result: ConvertResult): void {
       const { stats } = result;
+      const ran = stats.images > 0;
       write(
-        `\nImages: ${stats.succeeded}/${stats.images} converted` +
-          (stats.partial ? ` (${stats.partial} partial)` : '') +
-          (stats.skipped ? `, ${stats.skipped} skipped` : '') +
-          (stats.cancelled ? `, ${stats.cancelled} cancelled` : '') +
-          `, files: ${stats.filesWritten}/${stats.files} written` +
-          (stats.filesSkipped ? ` (${stats.filesSkipped} kept)` : '') +
+        (ran
+          ? `\nImages: ${describeOutcomes(stats, stats.images)}` +
+            `, files: ${stats.filesWritten}/${stats.files} written` +
+            (stats.filesSkipped ? ` (${stats.filesSkipped} kept)` : '')
+          : '\nNo images converted') +
           (stats.warnings ? `, ${stats.warnings} with warnings` : '') +
           (stats.rejected ? `, ${stats.rejected} input(s) rejected` : '') +
-          ` in ${seconds(result.durationMs)}\nOutput: ${result.outputDir}\n`
+          ` in ${seconds(result.durationMs)}\n` +
+          (ran ? `Output: ${result.outputDir}\n` : '')
       );
       for (const warning of result.run.warnings)
         write(`warning ${warning.code}: ${warning.message}\n`);
     },
 
     crawlSummary(result: CrawlResult, destination?: string): void {
+      // Counted like the per-target lines (`result.skipped` only lists some reasons).
+      const skipped = skippedByReason(result.stats.skipped).reduce((sum, [, n]) => sum + n, 0);
       write(
         `\nCrawl: ${result.pages.length} page(s) found` +
           (result.errors.length ? `, ${result.errors.length} error(s)` : '') +
-          (result.skipped.length ? `, ${result.skipped.length} skipped` : '') +
+          (skipped ? `, ${skipped} skipped` : '') +
           (result.warnings.length ? `, ${result.warnings.length} warning(s)` : '') +
           (result.rejected.length ? `, ${result.rejected.length} URL(s) rejected` : '') +
           ` in ${seconds(result.durationMs)}` +

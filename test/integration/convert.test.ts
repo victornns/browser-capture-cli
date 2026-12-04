@@ -38,10 +38,10 @@ describe('convert()', () => {
     fs.mkdirSync(path.join(src, 'example.com', 'about'), { recursive: true });
     await make()
       .png()
-      .toFile(path.join(src, 'example.com', 'desktop-1440x900.png'));
+      .toFile(path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png'));
     await make()
       .png()
-      .toFile(path.join(src, 'example.com', 'about', 'mobile-420x932.png'));
+      .toFile(path.join(src, 'example.com', 'about', 'mobile-420@2x-fullpage.png'));
   });
 
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -54,7 +54,7 @@ describe('convert()', () => {
   };
 
   it('converts a file to lossless PNG and WebP by default, pixel for pixel', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const file = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     const before = bytesOf(file);
     const result = ok(await convert(file, { output: out }));
 
@@ -108,6 +108,43 @@ describe('convert()', () => {
     ]);
   });
 
+  it('names each format after its real size when a format crops the image', async () => {
+    // 20000 px tall: PNG keeps it all, WebP encodes at most 16383 px per side.
+    const tall = path.join(dir, 'tall.png');
+    await sharp({ create: { width: 200, height: 20_000, channels: 3, background: '#09f' } })
+      .png()
+      .toFile(tall);
+    const result = ok(await convert(tall, { output: out, formats: ['png', 'webp'] }));
+    expect(listFiles(out)).toEqual([
+      'tall-mobile-100x10000@2x.png',
+      'tall-mobile-100x8192@2x.webp',
+    ]);
+    expect(result.files.map((f) => f.status === 'success' && [f.width, f.height])).toEqual([
+      [200, 20_000],
+      [200, 16_383],
+    ]);
+    expect(result.images[0]!.warnings).toEqual([
+      {
+        code: 'EXPORT_TRUNCATED',
+        message: expect.stringContaining('WebP encodes at most 16383 px per side'),
+      },
+    ]);
+    expect(result.images[0]!.warnings[0]!.message).toContain('(PNG keeps the whole image)');
+
+    // A re-run finds each file under its own name.
+    const again = ok(await convert(tall, { output: out, formats: ['png', 'webp'] }));
+    expect(again.images[0]!.status).toBe('skipped');
+  });
+
+  it('keeps the scale and custom viewport name of a capture', async () => {
+    const named = path.join(dir, 'named');
+    fs.mkdirSync(named);
+    // A 1x export of a custom "og" viewport, 200 px wide: 200 CSS px, not 100.
+    await make().png().toFile(path.join(named, 'og-1200@2x-out1x-fullpage.png'));
+    ok(await convert(named, { output: out, formats: ['png'] }));
+    expect(listFiles(out)).toEqual(['og-mobile-200x100.png']);
+  });
+
   it('honours the config output directory (<output>/converted)', async () => {
     const result = ok(
       await convert(src, { config: { output: path.join(dir, 'custom') }, recursive: true })
@@ -144,7 +181,7 @@ describe('convert()', () => {
   });
 
   it('keeps the original size without measures and never upscales by default', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const file = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     const run = async (resize: object, name: string) => {
       const result = ok(
         await convert(file, { output: path.join(dir, name), resize, formats: ['png', 'webp'] })
@@ -166,7 +203,7 @@ describe('convert()', () => {
   });
 
   it('keeps resized lossless output identical to Sharp resizing the source', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const file = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     const result = ok(await convert(file, { output: out, resize: { width: 64 } }));
     const expected = await sharp(file).resize({ width: 64 }).ensureAlpha().raw().toBuffer();
     expect(listFiles(out)).toEqual(['mobile-32x16@2x.png', 'mobile-32x16@2x.webp']);
@@ -176,7 +213,7 @@ describe('convert()', () => {
   });
 
   it('supports lossy WebP and AVIF, and WebP/AVIF sources', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const file = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     ok(await convert(file, { output: out, formats: ['webp', 'avif'], quality: { webp: 40 } }));
     const webp = path.join(out, 'mobile-100x50@2x.webp');
     const avif = path.join(out, 'mobile-100x50@2x.avif');
@@ -198,7 +235,7 @@ describe('convert()', () => {
   });
 
   it('reads JPEG/JPG sources and writes JPEG (.jpg), flattening transparency on white', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const file = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     ok(await convert(file, { output: out, formats: ['jpeg'], quality: { jpeg: 95 } }));
     const jpg = path.join(out, 'mobile-100x50@2x.jpg');
     expect(listFiles(out)).toEqual(['mobile-100x50@2x.jpg']);
@@ -239,17 +276,17 @@ describe('convert()', () => {
   });
 
   it('never overwrites silently when different sources share an output name', async () => {
-    const a = path.join(src, 'example.com', 'desktop-1440x900.png');
-    const b = path.join(src, 'example.com', 'about', 'mobile-420x932.png');
-    fs.copyFileSync(b, path.join(src, 'example.com', 'about', 'desktop-1440x900.png'));
-    const c = path.join(src, 'example.com', 'about', 'desktop-1440x900.png');
+    const a = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
+    const b = path.join(src, 'example.com', 'about', 'mobile-420@2x-fullpage.png');
+    fs.copyFileSync(b, path.join(src, 'example.com', 'about', 'desktop-1440@2x-fullpage.png'));
+    const c = path.join(src, 'example.com', 'about', 'desktop-1440@2x-fullpage.png');
     const result = ok(await convert([a, c], { output: out, formats: ['png'] }));
     expect(listFiles(out)).toEqual(['mobile-100x50@2x-2.png', 'mobile-100x50@2x.png']);
     expect(result.images.map((i) => i.warnings.length)).toEqual([0, 1]);
   });
 
   it('applies the existing-files policy with fingerprints', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const file = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     const first = ok(await convert(file, { output: out }));
     expect(first.stats.filesWritten).toBe(2);
 
@@ -289,7 +326,7 @@ describe('convert()', () => {
   it('never replaces a source image, even with overwrite', async () => {
     // Named like its own output (`mobile-100x50@2x`), so the target is the source itself.
     const file = path.join(src, 'example.com', 'mobile-100x50@2x.png');
-    fs.copyFileSync(path.join(src, 'example.com', 'desktop-1440x900.png'), file);
+    fs.copyFileSync(path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png'), file);
     const before = bytesOf(file);
     const result = await convert(file, {
       output: path.dirname(file),
@@ -303,7 +340,7 @@ describe('convert()', () => {
   });
 
   it('reports unusable inputs without stopping the others', async () => {
-    const good = path.join(src, 'example.com', 'desktop-1440x900.png');
+    const good = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
     const fake = path.join(src, 'fake.png');
     fs.writeFileSync(fake, 'not an image');
     const text = path.join(src, 'notes.txt');
@@ -430,7 +467,7 @@ describe('convert()', () => {
       const root = fs.realpathSync(dir); // the working directory is reported with symlinks resolved
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-outside-'));
       const inputs = [
-        path.join(root, 'shots', 'example.com', 'desktop-1440x900.png'),
+        path.join(root, 'shots', 'example.com', 'desktop-1440@2x-fullpage.png'),
         'missing.png',
         path.join(root, 'nothing', 'x.png'),
         outside,
@@ -460,7 +497,7 @@ describe('convert()', () => {
     it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       'shows system error messages with the manifest label of the source',
       async () => {
-        const good = path.join(src, 'example.com', 'desktop-1440x900.png');
+        const good = path.join(src, 'example.com', 'desktop-1440@2x-fullpage.png');
         const locked = path.join(src, 'example.com', 'locked.png');
         fs.copyFileSync(good, locked);
         fs.chmodSync(locked, 0);
@@ -497,8 +534,8 @@ describe('convert()', () => {
       settings: { formats: ['png'], resize: { upscale: false } },
     });
     expect(manifest.images.map((i: { source: string }) => i.source)).toEqual([
-      'example.com/about/mobile-420x932.png',
-      'example.com/desktop-1440x900.png',
+      'example.com/about/mobile-420@2x-fullpage.png',
+      'example.com/desktop-1440@2x-fullpage.png',
     ]);
     expect(JSON.stringify(manifest)).not.toContain(dir);
 
@@ -512,7 +549,10 @@ describe('convert()', () => {
     const result = ok(await convert(src, { output: out, recursive: true, concurrency: 4 }));
     expect(
       result.images.map((i) => path.relative(src, i.source).split(path.sep).join('/'))
-    ).toEqual(['example.com/about/mobile-420x932.png', 'example.com/desktop-1440x900.png']);
+    ).toEqual([
+      'example.com/about/mobile-420@2x-fullpage.png',
+      'example.com/desktop-1440@2x-fullpage.png',
+    ]);
   });
 });
 
@@ -605,7 +645,7 @@ describe('browser-capture convert (CLI)', () => {
       'png,webp,avif',
     ]);
     expect(code).toBe(0);
-    expect(stderr).toContain('Images: 2/2 converted, files: 6/6 written');
+    expect(stderr).toContain('Images: 2/2 ok, files: 6/6 written');
     // The size of the source, then the physical size of what was written.
     expect(stderr).toContain('80×40 px → 40×20 px [png, webp, avif]');
     expect(listFiles(out)).toEqual([
@@ -661,7 +701,7 @@ describe('browser-capture convert (CLI)', () => {
     const jpegOnly = path.join(dir, 'jpeg-only');
     const first = await cli(['convert', input, '-r', '--from', 'jpg', '-f', 'png', '-o', jpegOnly]);
     expect(first.code).toBe(0);
-    expect(first.stderr).toContain('Images: 1/1 converted');
+    expect(first.stderr).toContain('Images: 1/1 ok');
     expect(listFiles(jpegOnly)).toEqual(['c-mobile-40x20@2x.png']);
 
     const both = path.join(dir, 'both');
@@ -676,7 +716,7 @@ describe('browser-capture convert (CLI)', () => {
       '-o',
       both,
     ]);
-    expect(second.stderr).toContain('Images: 3/3 converted');
+    expect(second.stderr).toContain('Images: 3/3 ok');
 
     const none = await cli(['convert', input, '-r', '--from', 'avif', '-o', path.join(dir, 'x')]);
     expect(none.code).toBe(1);

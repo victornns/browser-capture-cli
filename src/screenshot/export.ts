@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import {
   AVIF_CHROMA_SUBSAMPLING,
+  FORMAT_LABELS,
   FORMAT_MAX_DIMENSION,
   JPEG_CHROMA_SUBSAMPLING,
   WEBP_LOSSLESS_EFFORT,
@@ -309,8 +310,8 @@ export async function exportImage(
           code: 'EXPORT_TRUNCATED',
           message:
             `${file.format}: the image is ${truncatedFrom.width}×${truncatedFrom.height} px and ` +
-            `${file.format.toUpperCase()} encodes at most ${limit} px per side; kept the top-left ` +
-            `${width}×${height} px (use PNG or a lower outputScaleFactor for the whole page)`,
+            `${FORMAT_LABELS[file.format]} encodes at most ${limit} px per side; kept the top-left ` +
+            `${width}×${height} px (PNG keeps the whole image)`,
         });
       }
       if (outcome !== 'exists') {

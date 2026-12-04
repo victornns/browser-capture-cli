@@ -164,8 +164,9 @@ describe('convertBaseName', () => {
 
   it('does not repeat the viewport and size of a source already named like a capture', () => {
     expect(convertBaseName('desktop-1440x900@2x', 2880, 1800)).toBe('desktop-1440x900@2x');
+    // Exported at 1x: 1440 px are 1440 CSS px, not 720.
     expect(convertBaseName('desktop-1440x900@2x-out1x-dark', 1440, 900)).toBe(
-      'tablet-720x450@2x-dark'
+      'desktop-1440x900-dark'
     );
     expect(convertBaseName('site-mobile-420x932@2x-viewport', 840, 932)).toBe(
       'site-mobile-420x466@2x-viewport'
@@ -180,7 +181,7 @@ describe('convertBaseName', () => {
       'desktop-1440x900@2x-dark'
     );
     expect(convertBaseName('site-wide-1920@2x-out1x-fullpage', 1920, 3000)).toBe(
-      'site-desktop-960x1500@2x'
+      'site-wide-1920x3000'
     );
   });
 
@@ -188,6 +189,31 @@ describe('convertBaseName', () => {
     expect(convertBaseName('mobile-420x932@2x-viewport', 840, 1864)).toBe(
       'mobile-420x932@2x-viewport'
     );
+  });
+});
+
+describe('convertBaseName with capture names', () => {
+  it('keeps the scale a capture name states, and assumes 2x only for other images', () => {
+    expect(convertBaseName('mobile-420@3x-fullpage', 1260, 3000)).toBe('mobile-420x1000@3x');
+    expect(convertBaseName('mobile-420@3x-out1x-fullpage', 420, 6000)).toBe('mobile-420x6000');
+    expect(convertBaseName('desktop-1440-fullpage', 1440, 4000)).toBe('desktop-1440x4000');
+    expect(convertBaseName('desktop-1440x900', 1440, 900)).toBe('desktop-1440x900'); // earlier 1x name
+    expect(convertBaseName('hero', 2880, 1800)).toBe('hero-desktop-1440x900@2x');
+  });
+
+  it('recognizes custom viewports, keeping their name as the prefix', () => {
+    expect(convertBaseName('og-1200@2x-out1x-fullpage', 600, 3000)).toBe('og-tablet-600x3000');
+    expect(convertBaseName('og-1200x630@2x-viewport', 2400, 1260)).toBe(
+      'og-desktop-1200x630@2x-viewport'
+    );
+    expect(convertBaseName('a-1-800-fullpage-dark', 800, 900)).toBe('a-1-tablet-800x900-dark');
+  });
+
+  it('picks the preset from the CSS width at the given scale', () => {
+    expect(viewportForWidth(840).name).toBe('mobile'); // 2x by default
+    expect(viewportForWidth(800, 1).name).toBe('tablet');
+    expect(viewportForWidth(840, 1).name).toBe('desktop');
+    expect(viewportForWidth(1440, 1).name).toBe('desktop');
   });
 });
 

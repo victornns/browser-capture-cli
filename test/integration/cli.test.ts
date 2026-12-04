@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runCli } from '../../src/cli/program.js';
 import { hostDir, listFiles } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
@@ -47,6 +47,8 @@ describe('CLI', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-cli-'));
   });
 
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
   describe('help, version and usage errors', () => {
     it('prints help with both commands (exit 0)', async () => {
       const { code, stdout } = await run(['--help']);
@@ -69,6 +71,29 @@ describe('CLI', () => {
         '--allow-private-network',
       ]) {
         expect(stdout).toContain(flag);
+      }
+      // Crawl options without --crawl capture only the given URLs: the help says so.
+      expect(stdout).toContain('apply only with --crawl');
+    });
+
+    it('names the flag when a scale or a custom viewport is out of range (exit 2)', async () => {
+      for (const [flags, message] of [
+        [
+          ['--scale', '5'],
+          "'--scale <n>' argument '5' is invalid. Expected a number from 0.5 to 4",
+        ],
+        [
+          ['--output-scale', '0.1'],
+          "'--output-scale <n>' argument '0.1' is invalid. Expected a number from 0.25 to 4",
+        ],
+        [
+          ['-v', 'big=8000x100'],
+          'Invalid viewport "big=8000x100": width and height must be 100-7680 px and the scale 0.5-4.',
+        ],
+      ] as const) {
+        const { code, stderr } = await run(['capture', 'https://example.com/', ...flags]);
+        expect(code).toBe(2);
+        expect(stderr).toContain(message);
       }
     });
 
@@ -136,7 +161,7 @@ describe('CLI', () => {
         '--allow-private-network',
       ]);
       expect(code).toBe(0);
-      expect(stderr).toContain('Screenshots: 4/4 succeeded');
+      expect(stderr).toContain('Screenshots: 4/4 ok');
       expect(stderr).toMatch(/Manifest: .*_manifests/);
       const host = hostDir(server.url('/'));
       expect(listFiles(dir)).toEqual([

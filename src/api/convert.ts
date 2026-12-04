@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import sharp from 'sharp';
-import { DEFAULT_TARGET_SETTINGS, IMAGE_FORMATS, SOURCE_EXTENSIONS } from '../config/defaults.js';
+import {
+  DEFAULT_TARGET_SETTINGS,
+  FORMAT_LABELS,
+  FORMAT_MAX_DIMENSION,
+  IMAGE_FORMATS,
+  SOURCE_EXTENSIONS,
+} from '../config/defaults.js';
 import { resolveConvertSettings } from '../config/resolve.js';
 import { parseConfig, parseConvertOptions } from '../config/schema.js';
 import type { ImageFormat, ResolvedConvertSettings } from '../config/types.js';
@@ -53,13 +59,6 @@ interface ConvertJob extends SourceImage {
 const MAX_PIXELS = DEFAULT_TARGET_SETTINGS.limits.maxPixels;
 
 const invalidImage = (message: string): OperationError => ({ code: 'INVALID_IMAGE', message });
-
-const FORMAT_LABELS: Readonly<Record<ImageFormat, string>> = {
-  png: 'PNG',
-  webp: 'WebP',
-  avif: 'AVIF',
-  jpeg: 'JPEG',
-};
 
 /** "PNG", "PNG or WebP", "PNG, WebP or AVIF": the accepted source formats, in canonical order. */
 function describeFormats(formats: readonly ImageFormat[]): string {
@@ -178,7 +177,7 @@ async function convertImage(
   if (job.plan.collided) {
     warnings.push({
       code: 'FILENAME_COLLISION',
-      message: `Output name already used in this run; saved as "${job.plan.baseName}"`,
+      message: `Another image in this run has the same output name; this one is named "${job.plan.baseName}"`,
     });
   }
   let dimensions: { width: number; height: number } | undefined;
@@ -348,29 +347,46 @@ export async function convert(
     throw new InputError('No images to convert.');
   }
 
-  // Output names carry the final size (same computation as the encoder). An unreadable image
-  // keeps its plain name; it fails later with INVALID_IMAGE.
-  const outputName = async (source: SourceImage): Promise<string> => {
+  // Output names carry the final size of each file (same computation as the encoder, including
+  // the crop of formats with a maximum dimension), so formats can get different names. An
+  // unreadable image keeps its plain name; it fails later with INVALID_IMAGE.
+  const registry = new OutputRegistry();
+  const planOutput = async (source: SourceImage): Promise<OutputPlan> => {
+    let size: { width: number; height: number } | undefined;
     try {
       const { width, height } = await sharp(source.path, {
         limitInputPixels: MAX_PIXELS,
       }).metadata();
-      if (!width || !height) return source.stem;
-      const size = transformedSize(width, height, { resize: settings.resize });
-      return convertBaseName(source.stem, size.width, size.height);
+      if (width && height) size = transformedSize(width, height, { resize: settings.resize });
     } catch {
-      return source.stem;
+      // Planned with its plain name.
     }
+    if (!size) return registry.planFile(source.directory, source.stem, settings.formats);
+    const byName = new Map<string, ImageFormat[]>();
+    for (const format of settings.formats) {
+      const limit = FORMAT_MAX_DIMENSION[format];
+      const name = convertBaseName(
+        source.stem,
+        Math.min(size.width, limit),
+        Math.min(size.height, limit)
+      );
+      byName.set(name, [...(byName.get(name) ?? []), format]);
+    }
+    const plans = [...byName].map(([name, formats]) =>
+      registry.planFile(source.directory, name, formats)
+    );
+    return {
+      directory: source.directory,
+      baseName: (plans.find((plan) => plan.collided) ?? plans[0]!).baseName,
+      files: Object.assign({}, ...plans.map((plan) => plan.files)),
+      collided: plans.some((plan) => plan.collided),
+    };
   };
 
-  const registry = new OutputRegistry();
   const jobs: ConvertJob[] = [];
   for (const source of sources) {
     signal?.throwIfAborted();
-    jobs.push({
-      ...source,
-      plan: registry.planFile(source.directory, await outputName(source), settings.formats),
-    });
+    jobs.push({ ...source, plan: await planOutput(source) });
   }
   const outcomes = new Array<ConvertImageResult | undefined>(jobs.length).fill(undefined);
   const runId = createRunId(startedAt);

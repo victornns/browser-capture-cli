@@ -26,6 +26,7 @@ import {
   VIEWPORTS,
   type ViewportName,
 } from '../index.js';
+import { VIEWPORT_BOUNDS } from '../config/defaults.js';
 import { VERSION } from '../version.js';
 import { createReporter } from './reporter.js';
 
@@ -129,6 +130,17 @@ export function parseViewports(value: string): ViewportInput[] {
       );
     }
     const [, name, width, height, scale] = match;
+    const outOfRange = (n: number, min: number, max: number) => n < min || n > max;
+    if (
+      outOfRange(Number(width), minSize, maxSize) ||
+      outOfRange(Number(height), minSize, maxSize) ||
+      (scale !== undefined && outOfRange(Number(scale), minScale, maxScale))
+    ) {
+      throw new InvalidArgumentError(
+        `Invalid viewport "${item}": width and height must be ${minSize}-${maxSize} px ` +
+          `and the scale ${minScale}-${maxScale}.`
+      );
+    }
     return {
       name: name!,
       width: Number(width),
@@ -169,11 +181,18 @@ function parseQuality(value: string): number {
 }
 
 /** A positive decimal such as `2` or `1.5` (bounds are validated by the API). */
-function parseScale(value: string): number {
-  if (!/^\d+(?:\.\d+)?$/.test(value) || Number(value) <= 0) {
-    throw new InvalidArgumentError('Expected a positive number, e.g. 2 or 1.5.');
-  }
-  return Number(value);
+const { minSize, maxSize, minScale, maxScale, minOutputScale } = VIEWPORT_BOUNDS;
+const isNumber = (value: string) => /^\d+(?:\.\d+)?$/.test(value);
+
+/** A decimal within `min`-`max`, such as `2` or `1.5` (checked here so errors name the flag). */
+function parseScale(min: number, max: number) {
+  return (value: string): number => {
+    const scale = Number(value);
+    if (!isNumber(value) || scale < min || scale > max) {
+      throw new InvalidArgumentError(`Expected a number from ${min} to ${max}, e.g. 2 or 1.5.`);
+    }
+    return scale;
+  };
 }
 
 function parsePositiveInt(value: string): number {
@@ -335,7 +354,7 @@ function addEncodingOptions(command: Command): Command {
   return command
     .option(
       '-f, --formats <list>',
-      `comma-separated formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg ` +
+      `comma-separated output formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg ` +
         `(default: "${TARGET.formats.join(',')}")`,
       parseFormats
     )
@@ -423,7 +442,7 @@ function addCommonOptions(command: Command): Command {
 
 function createProgram(io: CliIO, setExitCode: (code: number) => void): Command {
   const program = new Command('browser-capture')
-    .description('Crawl websites and capture full-page screenshots with Puppeteer.')
+    .description('Capture full-page screenshots of websites, crawl them and convert images.')
     .version(VERSION)
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
@@ -443,14 +462,14 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
     .option(
       '--scale <n>',
       'capture scale (device pixel ratio) for presets and custom viewports without @SCALE, ' +
-        '0.5-4 (default: presets 2, custom 1)',
-      parseScale
+        `${minScale}-${maxScale} (default: presets 2, custom 1)`,
+      parseScale(minScale, maxScale)
     )
     .option(
       '--output-scale <n>',
       'output pixels per CSS pixel, at most the capture scale; lower values downscale ' +
         'with Lanczos3 (supersampling), e.g. --scale 2 --output-scale 1 (default: capture scale)',
-      parseScale
+      parseScale(minOutputScale, maxScale)
     );
   addEncodingOptions(captureCommand)
     .option('--full-page', 'capture the full scrollable page (default)')
@@ -487,6 +506,11 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
       '--share-session',
       'share cookies and storage between all pages of the run (default: isolated per job)'
     );
+  captureCommand.addHelpText(
+    'after',
+    '\nThe crawl options (--strategy to --ignore-robots-txt) apply only with --crawl\n' +
+      '(or crawl.enabled in the configuration); without it, only the given URLs are captured.'
+  );
   addCommonOptions(captureCommand).action(async (urls: string[], options: CaptureCliOptions) => {
     setExitCode(await runCapture(urls, options, io));
   });

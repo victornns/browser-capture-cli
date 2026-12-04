@@ -135,7 +135,7 @@ export async function takeScreenshot(
   if (plan.collided) {
     warn({
       code: 'FILENAME_COLLISION',
-      message: `Output name already used in this run; saved as "${plan.baseName}"`,
+      message: `Another URL in this run has the same output name; this one is named "${plan.baseName}"`,
     });
   }
 
