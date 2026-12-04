@@ -1,5 +1,4 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import {
@@ -7,12 +6,15 @@ import {
   type BrowserCaptureConfig,
   capture,
   ConfigError,
+  CONVERTED_DIR,
   convert,
   type CrawlScope,
   type CrawlSettings,
   type CrawlStrategy,
   type ExistingFilesPolicy,
   crawl,
+  DEFAULT_RUN_SETTINGS,
+  DEFAULT_TARGET_SETTINGS,
   InputError,
   IMAGE_FORMATS,
   type ImageFormat,
@@ -24,6 +26,7 @@ import {
   VIEWPORTS,
   type ViewportName,
 } from '../index.js';
+import { VERSION } from '../version.js';
 import { createReporter } from './reporter.js';
 
 /**
@@ -81,6 +84,7 @@ interface CaptureCliOptions extends CommonOptions {
 interface ConvertCliOptions {
   config?: string;
   output?: string;
+  from?: ImageFormat[];
   formats?: ImageFormat[];
   webpQuality?: WebpQuality;
   avifQuality?: number;
@@ -210,11 +214,6 @@ function crawlSettingsFromFlags(options: CommonOptions, enabled?: true): CrawlSe
   return Object.values(settings).some((value) => value !== undefined) ? settings : undefined;
 }
 
-function readVersion(): string {
-  const pkg = createRequire(import.meta.url)('../../package.json') as { version: string };
-  return pkg.version;
-}
-
 async function collectInputs(urls: string[], options: CommonOptions) {
   const config: BrowserCaptureConfig | undefined = options.config
     ? await loadConfig(options.config)
@@ -280,6 +279,7 @@ async function runConvert(paths: string[], options: ConvertCliOptions, io: CliIO
   const result = await convert(paths, {
     config,
     output: options.output,
+    sourceFormats: options.from,
     formats: options.formats,
     quality: qualityFromFlags(options),
     resize:
@@ -326,158 +326,189 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-function createProgram(io: CliIO, setExitCode: (code: number) => void): Command {
-  const program = new Command('browser-capture')
-    .description('Crawl websites and capture full-page screenshots with Puppeteer.')
-    .version(readVersion())
-    .exitOverride()
-    .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
-    .showHelpAfterError('(run with --help for usage)');
+const TARGET = DEFAULT_TARGET_SETTINGS;
+const RUN = DEFAULT_RUN_SETTINGS;
+const EXISTING_POLICIES = ['skip', 'overwrite', 'error'] as const;
 
-  const addCommonOptions = (command: Command) =>
-    command
-      .option('-i, --input <file>', 'read URLs from a file (one per line, "#" starts a comment)')
-      .option('-c, --config <file>', 'configuration file (.json, .js, .mjs, .cjs, .ts, .mts)')
-      .option(
-        '--strategy <name>',
-        'crawl discovery: auto, links or sitemap (default: auto)',
-        parseChoice(['auto', 'links', 'sitemap'] as const)
-      )
-      .option('--max-depth <n>', 'maximum crawl depth (default: 3)', parseNonNegativeInt)
-      .option(
-        '--max-pages <n>',
-        'maximum valid pages per target (default: 50)',
-        parseNonNegativeInt
-      )
-      .option(
-        '--max-duration <ms>',
-        'maximum crawl time per target (default: 120000)',
-        parseNonNegativeInt
-      )
-      .option(
-        '--crawl-delay <ms>',
-        'delay between page navigations (default: 500)',
-        parseNonNegativeInt
-      )
-      .option(
-        '--scope <scope>',
-        'crawl scope: origin, hostname or subdomains (default: origin)',
-        parseChoice(['origin', 'hostname', 'subdomains'] as const)
-      )
-      .option(
-        '--include <paths>',
-        'only follow these paths (comma-separated; "*", "**" globs)',
-        splitList
-      )
-      .option(
-        '--exclude <paths>',
-        'never follow these paths (comma-separated; "*", "**" globs)',
-        splitList
-      )
-      .option('--ignore-robots-txt', 'do not honour robots.txt (it is respected by default)')
-      .option(
-        '--allow-private-network',
-        'allow localhost and private network addresses (local development only)'
-      );
-
-  addCommonOptions(
-    program
-      .command('capture')
-      .description('capture screenshots of URLs')
-      .argument('[urls...]', 'URLs to capture (default: "urls" from the config file)')
-      .option('-o, --output <dir>', 'output directory (default: "output")')
-      .option(
-        '-v, --viewports <list>',
-        `comma-separated presets (${VIEWPORT_NAMES.join(', ')}) and/or custom ` +
-          'name=WIDTHxHEIGHT[@SCALE] (default: all presets)',
-        parseViewports
-      )
-      .option(
-        '--scale <n>',
-        'capture scale (device pixel ratio) for presets and custom viewports without @SCALE, ' +
-          '0.5-4 (default: presets 2, custom 1)',
-        parseScale
-      )
-      .option(
-        '--output-scale <n>',
-        'output pixels per CSS pixel, at most the capture scale; lower values downscale ' +
-          'with Lanczos3 (supersampling), e.g. --scale 2 --output-scale 1 (default: capture scale)',
-        parseScale
-      )
-      .option(
-        '-f, --formats <list>',
-        `comma-separated formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg (default: "png,webp")`,
-        parseFormats
-      )
-      .option(
-        '--webp-quality <n>',
-        'WebP quality: "lossless" or 1-100 (default: lossless)',
-        parseWebpQuality
-      )
-      .option('--avif-quality <n>', 'AVIF quality 1-100 (default: 80)', parseQuality)
-      .option('--jpeg-quality <n>', 'JPEG quality 1-100 (default: 90)', parseQuality)
-      .option('--full-page', 'capture the full scrollable page (default)')
-      .option('--no-full-page', 'capture only the viewport')
-      .option('--crawl', 'crawl each URL and capture the discovered pages')
-      .option(
-        '--concurrency <n>',
-        'screenshots captured in parallel (default: 2)',
-        parseNonNegativeInt
-      )
-      .option(
-        '--retries <n>',
-        'extra attempts for transient failures (default: 1)',
-        parseNonNegativeInt
-      )
-      .option('--retry-delay <ms>', 'initial retry backoff (default: 1000)', parseNonNegativeInt)
-      .option(
-        '--existing <policy>',
-        'existing files: skip, overwrite or error (default: skip)',
-        parseChoice(['skip', 'overwrite', 'error'] as const)
-      )
-      .option('--manifest', 'write a run manifest (default)')
-      .option('--no-manifest', 'do not write a run manifest')
-      .option('--fail-fast', 'stop after the first failed screenshot')
-      .option(
-        '--max-jobs <n>',
-        'maximum screenshot jobs per run (default: 1000)',
-        parseNonNegativeInt
-      )
-      .option(
-        '--max-run-duration <ms>',
-        'maximum run duration (default: 3600000)',
-        parseNonNegativeInt
-      )
-      .option(
-        '--share-session',
-        'share cookies and storage between all pages of the run (default: isolated per job)'
-      )
-  ).action(async (urls: string[], options: CaptureCliOptions) => {
-    setExitCode(await runCapture(urls, options, io));
-  });
-
-  program
-    .command('convert')
-    .description('convert existing PNG, WebP and AVIF images, without opening a browser')
-    .argument('<paths...>', 'image files and/or directories')
-    .option('-r, --recursive', 'search subdirectories of directory inputs')
-    .option(
-      '-o, --output <dir>',
-      'output directory (default: "output/converted"); directories keep their structure'
-    )
-    .option('-c, --config <file>', 'configuration file (formats, quality, output, ...)')
+/** `-f` and the quality flags, shared by `capture` and `convert`. */
+function addEncodingOptions(command: Command): Command {
+  return command
     .option(
       '-f, --formats <list>',
-      `comma-separated formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg (default: "png,webp")`,
+      `comma-separated formats: ${IMAGE_FORMATS.join(', ')}; jpg = jpeg ` +
+        `(default: "${TARGET.formats.join(',')}")`,
       parseFormats
     )
     .option(
       '--webp-quality <n>',
-      'WebP quality: "lossless" or 1-100 (default: lossless)',
+      `WebP quality: "lossless" or 1-100 (default: ${TARGET.quality.webp})`,
       parseWebpQuality
     )
-    .option('--avif-quality <n>', 'AVIF quality 1-100 (default: 80)', parseQuality)
-    .option('--jpeg-quality <n>', 'JPEG quality 1-100 (default: 90)', parseQuality)
+    .option(
+      '--avif-quality <n>',
+      `AVIF quality 1-100 (default: ${TARGET.quality.avif})`,
+      parseQuality
+    )
+    .option(
+      '--jpeg-quality <n>',
+      `JPEG quality 1-100 (default: ${TARGET.quality.jpeg})`,
+      parseQuality
+    );
+}
+
+/** Existing-files policy and manifest flags, shared by `capture` and `convert`. */
+function addFileOptions(command: Command): Command {
+  return command
+    .option(
+      '--existing <policy>',
+      `existing files: skip, overwrite or error (default: ${RUN.existingFiles})`,
+      parseChoice(EXISTING_POLICIES)
+    )
+    .option('--manifest', 'write a run manifest (default)')
+    .option('--no-manifest', 'do not write a run manifest');
+}
+
+/** URL input, config file, crawl and network flags, shared by `capture` and `crawl`. */
+function addCommonOptions(command: Command): Command {
+  const crawl = TARGET.crawl;
+  return command
+    .option('-i, --input <file>', 'read URLs from a file (one per line, "#" starts a comment)')
+    .option('-c, --config <file>', 'configuration file (.json, .js, .mjs, .cjs, .ts, .mts)')
+    .option(
+      '--strategy <name>',
+      `crawl discovery: auto, links or sitemap (default: ${crawl.strategy})`,
+      parseChoice(['auto', 'links', 'sitemap'] as const)
+    )
+    .option(
+      '--max-depth <n>',
+      `maximum crawl depth (default: ${crawl.maxDepth})`,
+      parseNonNegativeInt
+    )
+    .option(
+      '--max-pages <n>',
+      `maximum valid pages per target (default: ${crawl.maxPages})`,
+      parsePositiveInt
+    )
+    .option(
+      '--max-duration <ms>',
+      `maximum crawl time per target (default: ${crawl.maxDuration})`,
+      parsePositiveInt
+    )
+    .option(
+      '--crawl-delay <ms>',
+      `delay between page navigations (default: ${crawl.crawlDelay})`,
+      parseNonNegativeInt
+    )
+    .option(
+      '--scope <scope>',
+      `crawl scope: origin, hostname or subdomains (default: ${crawl.scope})`,
+      parseChoice(['origin', 'hostname', 'subdomains'] as const)
+    )
+    .option(
+      '--include <paths>',
+      'only follow these paths (comma-separated; "*", "**" globs)',
+      splitList
+    )
+    .option(
+      '--exclude <paths>',
+      'never follow these paths (comma-separated; "*", "**" globs)',
+      splitList
+    )
+    .option('--ignore-robots-txt', 'do not honour robots.txt (it is respected by default)')
+    .option(
+      '--allow-private-network',
+      'allow localhost and private network addresses (local development only)'
+    );
+}
+
+function createProgram(io: CliIO, setExitCode: (code: number) => void): Command {
+  const program = new Command('browser-capture')
+    .description('Crawl websites and capture full-page screenshots with Puppeteer.')
+    .version(VERSION)
+    .exitOverride()
+    .configureOutput({ writeOut: io.stdout, writeErr: io.stderr })
+    .showHelpAfterError('(run with --help for usage)');
+
+  const captureCommand = program
+    .command('capture')
+    .description('capture screenshots of URLs')
+    .argument('[urls...]', 'URLs to capture (default: "urls" from the config file)')
+    .option('-o, --output <dir>', `output directory (default: "${RUN.output}")`)
+    .option(
+      '-v, --viewports <list>',
+      `comma-separated presets (${VIEWPORT_NAMES.join(', ')}) and/or custom ` +
+        'name=WIDTHxHEIGHT[@SCALE] (default: all presets)',
+      parseViewports
+    )
+    .option(
+      '--scale <n>',
+      'capture scale (device pixel ratio) for presets and custom viewports without @SCALE, ' +
+        '0.5-4 (default: presets 2, custom 1)',
+      parseScale
+    )
+    .option(
+      '--output-scale <n>',
+      'output pixels per CSS pixel, at most the capture scale; lower values downscale ' +
+        'with Lanczos3 (supersampling), e.g. --scale 2 --output-scale 1 (default: capture scale)',
+      parseScale
+    );
+  addEncodingOptions(captureCommand)
+    .option('--full-page', 'capture the full scrollable page (default)')
+    .option('--no-full-page', 'capture only the viewport')
+    .option('--crawl', 'crawl each URL and capture the discovered pages')
+    .option(
+      '--concurrency <n>',
+      `screenshots captured in parallel (default: ${RUN.concurrency})`,
+      parsePositiveInt
+    )
+    .option(
+      '--retries <n>',
+      `extra attempts for transient failures (default: ${RUN.retries})`,
+      parseNonNegativeInt
+    )
+    .option(
+      '--retry-delay <ms>',
+      `initial retry backoff (default: ${RUN.retryDelay})`,
+      parseNonNegativeInt
+    );
+  addFileOptions(captureCommand)
+    .option('--fail-fast', 'stop after the first failed screenshot')
+    .option(
+      '--max-jobs <n>',
+      `maximum screenshot jobs per run (default: ${RUN.maxJobs})`,
+      parsePositiveInt
+    )
+    .option(
+      '--max-run-duration <ms>',
+      `maximum run duration (default: ${RUN.maxRunDuration})`,
+      parsePositiveInt
+    )
+    .option(
+      '--share-session',
+      'share cookies and storage between all pages of the run (default: isolated per job)'
+    );
+  addCommonOptions(captureCommand).action(async (urls: string[], options: CaptureCliOptions) => {
+    setExitCode(await runCapture(urls, options, io));
+  });
+
+  const convertCommand = program
+    .command('convert')
+    .description('convert existing PNG, WebP, AVIF and JPEG images, without opening a browser')
+    .argument('<paths...>', 'image files and/or directories')
+    .option('-r, --recursive', 'search subdirectories of directory inputs')
+    .option(
+      '--from <list>',
+      `only convert images of these source formats, by file extension: ${IMAGE_FORMATS.join(', ')}; ` +
+        'jpg = jpeg (default: all)',
+      parseFormats
+    )
+    .option(
+      '-o, --output <dir>',
+      `output directory (default: "${RUN.output}/${CONVERTED_DIR}"); ` +
+        'directories keep their structure'
+    )
+    .option('-c, --config <file>', 'configuration file (formats, quality, output, ...)');
+  addEncodingOptions(convertCommand)
     .option(
       '--width <px>',
       'resize to at most this width, keeping proportions (default: original)',
@@ -489,25 +520,21 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
       parsePositiveInt
     )
     .option('--upscale', 'allow enlarging images smaller than --width/--height (default: never)')
-    .option('--concurrency <n>', 'images converted in parallel (default: 2)', parseNonNegativeInt)
     .option(
-      '--existing <policy>',
-      'existing files: skip, overwrite or error (default: skip)',
-      parseChoice(['skip', 'overwrite', 'error'] as const)
-    )
-    .option('--manifest', 'write a run manifest (default)')
-    .option('--no-manifest', 'do not write a run manifest')
-    .action(async (paths: string[], options: ConvertCliOptions) => {
-      setExitCode(await runConvert(paths, options, io));
-    });
+      '--concurrency <n>',
+      `images converted in parallel (default: ${RUN.concurrency})`,
+      parsePositiveInt
+    );
+  addFileOptions(convertCommand).action(async (paths: string[], options: ConvertCliOptions) => {
+    setExitCode(await runConvert(paths, options, io));
+  });
 
-  addCommonOptions(
-    program
-      .command('crawl')
-      .description('discover pages by crawling URLs and print them, one per line')
-      .argument('[urls...]', 'URLs to crawl from (default: "urls" from the config file)')
-      .option('-o, --output <file>', 'write the URL list to a file instead of stdout')
-  ).action(async (urls: string[], options: CrawlCliOptions) => {
+  const crawlCommand = program
+    .command('crawl')
+    .description('discover pages by crawling URLs and print them, one per line')
+    .argument('[urls...]', 'URLs to crawl from (default: "urls" from the config file)')
+    .option('-o, --output <file>', 'write the URL list to a file instead of stdout');
+  addCommonOptions(crawlCommand).action(async (urls: string[], options: CrawlCliOptions) => {
     setExitCode(await runCrawl(urls, options, io));
   });
 

@@ -1,7 +1,7 @@
 {
   "name": "browser-capture",
   "version": "1.0.0",
-  "description": "Browser Capture: crawl websites and capture full-page screenshots (PNG, WebP, AVIF) with Puppeteer. Library-first, zero-config, secure by default.",
+  "description": "Browser Capture: crawl websites and capture full-page screenshots (PNG, WebP, AVIF, JPEG) with Puppeteer. Library-first, zero-config, secure by default.",
   "type": "module",
   "exports": {
     ".": {

@@ -160,7 +160,7 @@ describe('capture runs (real Chromium + local server)', () => {
 
   describe('existing files', () => {
     const fastFile = () =>
-      path.join(outputDir, hostDir(server.url('/')), 'fast', 'mobile-420x932.png');
+      path.join(outputDir, hostDir(server.url('/')), 'fast', 'mobile-420-fullpage.png');
 
     it('skip (default): nothing is captured again; manifests never overwrite each other', async () => {
       const first = await capture(server.url('/fast'), options());
@@ -204,7 +204,7 @@ describe('capture runs (real Chromium + local server)', () => {
       const replaced = await capture(server.url('/fast'), options({ existingFiles: 'overwrite' }));
       expect(replaced.screenshots[0]?.status).toBe('success');
       expect(fs.readFileSync(fastFile()).subarray(1, 4).toString()).toBe('PNG');
-      expect(listFiles(path.dirname(fastFile()))).toEqual(['mobile-420x932.png']);
+      expect(listFiles(path.dirname(fastFile()))).toEqual(['mobile-420-fullpage.png']);
     });
 
     it('skip only reuses files produced with the same capture settings', async () => {
@@ -245,8 +245,8 @@ describe('capture runs (real Chromium + local server)', () => {
       );
       expect(legacy.files.map((f) => f.status)).toEqual(['skipped', 'success']);
       expect(listFiles(path.dirname(fastFile()))).toEqual([
-        'mobile-420x932.png',
-        'mobile-420x932.webp',
+        'mobile-420-fullpage.png',
+        'mobile-420-fullpage.webp',
       ]);
     });
   });
@@ -323,8 +323,8 @@ describe('capture runs (real Chromium + local server)', () => {
         height: 800,
       });
       expect(shot.files.map((f: { path: string }) => f.path)).toEqual([
-        `${hostDir(server.url('/'))}/fast/retina-500x400@2x.png`,
-        `${hostDir(server.url('/'))}/fast/retina-500x400@2x.webp`,
+        `${hostDir(server.url('/'))}/fast/retina-500@2x-fullpage.png`,
+        `${hostDir(server.url('/'))}/fast/retina-500@2x-fullpage.webp`,
       ]);
       expect(shot.files[0].bytes).toBe(
         fs.statSync(path.join(outputDir, ...shot.files[0].path.split('/'))).size

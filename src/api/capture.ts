@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { BrowserContext } from 'puppeteer';
 import { type Session, withSession } from '../browser/session.js';
 import type { NetworkSettings, ResolvedTargetSettings, Viewport } from '../config/types.js';
+import { outputScale } from '../config/viewports.js';
 import { errorMessage, type OperationError } from '../errors.js';
 import type { FileResult } from '../screenshot/export.js';
 import { OutputRegistry, type OutputPlan } from '../screenshot/naming.js';
@@ -350,6 +351,12 @@ export async function capture(
                 index: completed,
                 total: jobs.length,
                 jobIndex: index,
+                viewportSize: {
+                  width: job.viewport.width,
+                  height: job.viewport.height,
+                  deviceScaleFactor: job.viewport.deviceScaleFactor,
+                  outputScaleFactor: outputScale(job.viewport),
+                },
               });
               if (settings.failFast && !outcome.ok && outcome.status !== 'cancelled') {
                 stopRun('fail-fast');

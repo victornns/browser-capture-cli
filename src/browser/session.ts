@@ -121,6 +121,30 @@ export async function withSession<T>(
 }
 
 /**
+ * Creates a page, giving up as soon as `signal` aborts. Puppeteer's `newPage()` cannot be
+ * interrupted: when the context is closed (an abort closes it) while the page target is being
+ * created, it waits for a target that never comes, for 30 s. A page that still appears after
+ * giving up is closed, so none is left behind.
+ */
+async function newPage(context: BrowserContext, signal?: AbortSignal): Promise<Page> {
+  const creating = context.newPage();
+  if (!signal) return creating;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([creating, aborted]);
+  } catch (error) {
+    creating.then((page) => page.close()).catch(() => undefined);
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', onAbort!);
+  }
+}
+
+/**
  * Opens a page and always closes it. When `signal` aborts, the page is closed immediately,
  * interrupting in-flight operations (e.g. a pending navigation) of this page only.
  */
@@ -130,7 +154,7 @@ export async function withPage<T>(
   signal?: AbortSignal
 ): Promise<T> {
   signal?.throwIfAborted();
-  const page = await context.newPage();
+  const page = await newPage(context, signal);
   const onAbort = () => {
     void page.close().catch(() => undefined);
   };

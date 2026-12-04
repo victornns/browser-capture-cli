@@ -86,7 +86,7 @@ describe('public API (real Chromium + local server)', () => {
 
       expect(result.screenshots.map((s) => [s.viewport, s.width, s.height])).toEqual([
         ['mobile', 840, 3000],
-        ['tablet', 1536, 3000],
+        ['tablet', 1640, 3000],
         ['desktop', 2880, 3000],
         ['wide', 3840, 3000],
       ]);
@@ -103,7 +103,7 @@ describe('public API (real Chromium + local server)', () => {
           path.resolve(outputDir),
           hostDir(server.url('/')),
           'index',
-          'desktop-1440x900@2x.png'
+          'desktop-1440@2x-fullpage.png'
         )
       );
       expect(shot.finalUrl).toBe(server.url('/'));
@@ -157,10 +157,10 @@ describe('public API (real Chromium + local server)', () => {
       ]);
       const host = hostDir(server.url('/'));
       expect(listFiles(outputDir)).toEqual([
-        `${host}/about/desktop-1440x900.png`,
-        `${host}/contact/mobile-420x932.png`,
-        `${host}/contact/tablet-768x1024.png`,
-        `${host}/index/desktop-1440x900.png`,
+        `${host}/about/desktop-1440-fullpage.png`,
+        `${host}/contact/mobile-420-fullpage.png`,
+        `${host}/contact/tablet-820-fullpage.png`,
+        `${host}/index/desktop-1440-fullpage.png`,
       ]);
     });
 
@@ -367,7 +367,7 @@ describe('public API (real Chromium + local server)', () => {
       expect(browser.connected).toBe(true);
       expect(browser.browserContexts()).toHaveLength(contextsBefore);
       expect(listFiles(outputDir)).toEqual([
-        `${hostDir(server.url('/'))}/index/desktop-1440x900.png`,
+        `${hostDir(server.url('/'))}/index/desktop-1440-fullpage.png`,
       ]);
 
       // The partial run is still recorded.

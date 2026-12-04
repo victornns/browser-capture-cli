@@ -26,6 +26,7 @@ export type {
   RunWarning,
   Target,
   TargetRejection,
+  ViewportSize,
 } from './api/types.js';
 
 export { defineConfig } from './config/schema.js';

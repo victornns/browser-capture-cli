@@ -58,11 +58,11 @@ describe('convert()', () => {
     const before = bytesOf(file);
     const result = ok(await convert(file, { output: out }));
 
-    expect(listFiles(out)).toEqual(['desktop-1440x900.png', 'desktop-1440x900.webp']);
-    for (const name of ['desktop-1440x900.png', 'desktop-1440x900.webp']) {
+    expect(listFiles(out)).toEqual(['mobile-100x50@2x.png', 'mobile-100x50@2x.webp']);
+    for (const name of ['mobile-100x50@2x.png', 'mobile-100x50@2x.webp']) {
       expect((await pixels(path.join(out, name))).equals(raw)).toBe(true);
     }
-    expect((await sharp(path.join(out, 'desktop-1440x900.webp')).metadata()).format).toBe('webp');
+    expect((await sharp(path.join(out, 'mobile-100x50@2x.webp')).metadata()).format).toBe('webp');
     expect(result.stats).toMatchObject({ images: 1, succeeded: 1, files: 2, filesWritten: 2 });
     expect(result.images[0]).toMatchObject({ width: WIDTH, height: HEIGHT, status: 'success' });
     expect(result.files.map((f) => f.status === 'success' && [f.width, f.height])).toEqual([
@@ -82,8 +82,29 @@ describe('convert()', () => {
       process.chdir(cwd);
     }
     expect(listFiles(path.join(dir, 'output', 'converted'))).toEqual([
-      'example.com/about/mobile-420x932.webp',
-      'example.com/desktop-1440x900.webp',
+      'example.com/about/mobile-100x50@2x.webp',
+      'example.com/mobile-100x50@2x.webp',
+    ]);
+  });
+
+  it('recognizes capture names with or without a height and writes the real one', async () => {
+    const named = path.join(dir, 'named');
+    fs.mkdirSync(named);
+    for (const name of [
+      'mobile-420@2x-fullpage-dark', // full-page capture: no height in the name, `-fullpage` is dropped
+      'mobile-420x932@2x-viewport', // viewport-only capture: keeps its marker, same height
+      'site-tablet-820@2x-fullpage', // a prefix is kept, the viewport and size are not repeated
+    ]) {
+      await make()
+        .png()
+        .toFile(path.join(named, `${name}.png`));
+    }
+    ok(await convert(named, { output: out, formats: ['png'] }));
+    // 200×100 px: the `mobile` preset, 100×50 CSS px at 2×.
+    expect(listFiles(out)).toEqual([
+      'mobile-100x50@2x-dark.png',
+      'mobile-100x50@2x-viewport.png',
+      'site-mobile-100x50@2x.png',
     ]);
   });
 
@@ -97,7 +118,7 @@ describe('convert()', () => {
   it('searches subdirectories only when recursive', async () => {
     const flat = ok(await convert(path.join(src, 'example.com'), { output: out }));
     expect(flat.images).toHaveLength(1);
-    expect(listFiles(out)).toEqual(['desktop-1440x900.png', 'desktop-1440x900.webp']);
+    expect(listFiles(out)).toEqual(['mobile-100x50@2x.png', 'mobile-100x50@2x.webp']);
 
     const deep = ok(
       await convert(path.join(src, 'example.com'), {
@@ -108,8 +129,8 @@ describe('convert()', () => {
     );
     expect(deep.images).toHaveLength(2);
     expect(listFiles(path.join(dir, 'deep'))).toEqual([
-      'about/mobile-420x932.png',
-      'desktop-1440x900.png',
+      'about/mobile-100x50@2x.png',
+      'mobile-100x50@2x.png',
     ]);
   });
 
@@ -125,11 +146,10 @@ describe('convert()', () => {
   it('keeps the original size without measures and never upscales by default', async () => {
     const file = path.join(src, 'example.com', 'desktop-1440x900.png');
     const run = async (resize: object, name: string) => {
-      ok(await convert(file, { output: path.join(dir, name), resize, formats: ['png', 'webp'] }));
-      return [
-        await size(path.join(dir, name, 'desktop-1440x900.png')),
-        await size(path.join(dir, name, 'desktop-1440x900.webp')),
-      ];
+      const result = ok(
+        await convert(file, { output: path.join(dir, name), resize, formats: ['png', 'webp'] })
+      );
+      return [await size(result.files[0]!.path), await size(result.files[1]!.path)];
     };
     expect(await run({}, 'orig')).toEqual([
       [WIDTH, HEIGHT],
@@ -147,17 +167,19 @@ describe('convert()', () => {
 
   it('keeps resized lossless output identical to Sharp resizing the source', async () => {
     const file = path.join(src, 'example.com', 'desktop-1440x900.png');
-    ok(await convert(file, { output: out, resize: { width: 64 } }));
+    const result = ok(await convert(file, { output: out, resize: { width: 64 } }));
     const expected = await sharp(file).resize({ width: 64 }).ensureAlpha().raw().toBuffer();
-    expect((await pixels(path.join(out, 'desktop-1440x900.png'))).equals(expected)).toBe(true);
-    expect((await pixels(path.join(out, 'desktop-1440x900.webp'))).equals(expected)).toBe(true);
+    expect(listFiles(out)).toEqual(['mobile-32x16@2x.png', 'mobile-32x16@2x.webp']);
+    for (const { path: written } of result.files) {
+      expect((await pixels(written)).equals(expected)).toBe(true);
+    }
   });
 
   it('supports lossy WebP and AVIF, and WebP/AVIF sources', async () => {
     const file = path.join(src, 'example.com', 'desktop-1440x900.png');
     ok(await convert(file, { output: out, formats: ['webp', 'avif'], quality: { webp: 40 } }));
-    const webp = path.join(out, 'desktop-1440x900.webp');
-    const avif = path.join(out, 'desktop-1440x900.avif');
+    const webp = path.join(out, 'mobile-100x50@2x.webp');
+    const avif = path.join(out, 'mobile-100x50@2x.avif');
     expect((await pixels(webp)).equals(raw)).toBe(false); // lossy
     expect((await sharp(avif).metadata()).compression).toBe('av1');
 
@@ -169,8 +191,8 @@ describe('convert()', () => {
       [WIDTH, HEIGHT],
     ]);
     expect(listFiles(path.join(dir, 'back'))).toEqual([
-      'desktop-1440x900-2.png',
-      'desktop-1440x900.png',
+      'mobile-100x50@2x-2.png',
+      'mobile-100x50@2x.png',
     ]);
     expect(again.images[1]!.warnings.map((w) => w.code)).toEqual(['FILENAME_COLLISION']);
   });
@@ -178,8 +200,8 @@ describe('convert()', () => {
   it('reads JPEG/JPG sources and writes JPEG (.jpg), flattening transparency on white', async () => {
     const file = path.join(src, 'example.com', 'desktop-1440x900.png');
     ok(await convert(file, { output: out, formats: ['jpeg'], quality: { jpeg: 95 } }));
-    const jpg = path.join(out, 'desktop-1440x900.jpg');
-    expect(listFiles(out)).toEqual(['desktop-1440x900.jpg']);
+    const jpg = path.join(out, 'mobile-100x50@2x.jpg');
+    expect(listFiles(out)).toEqual(['mobile-100x50@2x.jpg']);
     const meta = await sharp(jpg).metadata();
     expect([meta.format, meta.width, meta.height, meta.hasAlpha]).toEqual([
       'jpeg',
@@ -199,10 +221,10 @@ describe('convert()', () => {
       [WIDTH, HEIGHT],
     ]);
     expect(listFiles(path.join(dir, 'back'))).toEqual([
-      'desktop-1440x900.png',
-      'desktop-1440x900.webp',
-      'photo.png',
-      'photo.webp',
+      'mobile-25x13@2x.png',
+      'mobile-25x13@2x.webp',
+      'photo-mobile-25x13@2x.png',
+      'photo-mobile-25x13@2x.webp',
     ]);
 
     // Skip reuses the JPEG only when its embedded fingerprint matches.
@@ -222,7 +244,7 @@ describe('convert()', () => {
     fs.copyFileSync(b, path.join(src, 'example.com', 'about', 'desktop-1440x900.png'));
     const c = path.join(src, 'example.com', 'about', 'desktop-1440x900.png');
     const result = ok(await convert([a, c], { output: out, formats: ['png'] }));
-    expect(listFiles(out)).toEqual(['desktop-1440x900-2.png', 'desktop-1440x900.png']);
+    expect(listFiles(out)).toEqual(['mobile-100x50@2x-2.png', 'mobile-100x50@2x.png']);
     expect(result.images.map((i) => i.warnings.length)).toEqual([0, 1]);
   });
 
@@ -235,10 +257,15 @@ describe('convert()', () => {
     expect(same.images[0]!.status).toBe('skipped');
     expect(same.stats).toMatchObject({ skipped: 1, filesSkipped: 2, filesWritten: 0 });
 
-    // New settings: only stale files are replaced.
+    // New quality: only the stale file is replaced.
+    const lossy = ok(await convert(file, { output: out, quality: { webp: 80 } }));
+    expect(lossy.files.map((f) => f.status)).toEqual(['skipped', 'success']);
+    expect(lossy.files.map((f) => f.status === 'success' && f.replaced)).toEqual([false, true]);
+
+    // A resize changes the size in the name: new files next to the first ones.
     const resized = ok(await convert(file, { output: out, resize: { width: 50 } }));
-    expect(resized.files.map((f) => f.status === 'success' && f.replaced)).toEqual([true, true]);
-    expect(await size(path.join(out, 'desktop-1440x900.png'))).toEqual([50, 25]);
+    expect(resized.files.map((f) => f.status === 'success' && f.replaced)).toEqual([false, false]);
+    expect(await size(path.join(out, 'mobile-25x13@2x.png'))).toEqual([50, 25]);
 
     // A changed source invalidates the output.
     await make().flop().png().toFile(file);
@@ -254,13 +281,15 @@ describe('convert()', () => {
 
     const overwritten = ok(await convert(file, { output: out, existingFiles: 'overwrite' }));
     expect(overwritten.stats.filesWritten).toBe(2);
-    expect((await pixels(path.join(out, 'desktop-1440x900.png'))).equals(await pixels(file))).toBe(
+    expect((await pixels(path.join(out, 'mobile-100x50@2x.png'))).equals(await pixels(file))).toBe(
       true
     );
   });
 
   it('never replaces a source image, even with overwrite', async () => {
-    const file = path.join(src, 'example.com', 'desktop-1440x900.png');
+    // Named like its own output (`mobile-100x50@2x`), so the target is the source itself.
+    const file = path.join(src, 'example.com', 'mobile-100x50@2x.png');
+    fs.copyFileSync(path.join(src, 'example.com', 'desktop-1440x900.png'), file);
     const before = bytesOf(file);
     const result = await convert(file, {
       output: path.dirname(file),
@@ -296,8 +325,156 @@ describe('convert()', () => {
     ]);
     expect(result.images.map((i) => i.status)).toEqual(['success', 'failed']);
     expect(result.images[1]!.error?.code).toBe('INVALID_IMAGE');
-    expect(listFiles(out)).toEqual(['desktop-1440x900.png']);
+    expect(listFiles(out)).toEqual(['mobile-100x50@2x.png']);
     expect(events.filter((e) => e === 'input:rejected')).toHaveLength(3);
+  });
+
+  describe('source formats', () => {
+    let mixed: string;
+
+    beforeEach(async () => {
+      mixed = path.join(dir, 'mixed');
+      fs.mkdirSync(path.join(mixed, 'sub'), { recursive: true });
+      await make().png().toFile(path.join(mixed, 'a.png'));
+      await make().webp({ lossless: true }).toFile(path.join(mixed, 'b.webp'));
+      await make().jpeg().toFile(path.join(mixed, 'c.jpg'));
+      await make().jpeg().toFile(path.join(mixed, 'd.JPEG'));
+      fs.writeFileSync(path.join(mixed, 'notes.txt'), 'not an image');
+      await make()
+        .png()
+        .toFile(path.join(mixed, 'sub', 'e.png'));
+      await make()
+        .webp()
+        .toFile(path.join(mixed, 'sub', 'f.webp'));
+    });
+
+    const sources = (result: ConvertResult) =>
+      result.images.map((image) => path.relative(mixed, image.source).split(path.sep).join('/'));
+    const run = (options: Parameters<typeof convert>[1], input: string | string[] = mixed) =>
+      convert(input, { output: out, formats: ['png'], recursive: true, ...options });
+
+    it('converts every supported source format by default', async () => {
+      const result = ok(await run({}));
+      expect(sources(result)).toEqual([
+        'a.png',
+        'b.webp',
+        'c.jpg',
+        'd.JPEG',
+        'sub/e.png',
+        'sub/f.webp',
+      ]);
+    });
+
+    it('converts only the selected formats, recognized by extension', async () => {
+      expect(sources(ok(await run({ sourceFormats: ['png'] })))).toEqual(['a.png', 'sub/e.png']);
+      // `.jpg` and `.jpeg` are both JPEG, in any case; the order of the option does not matter.
+      expect(
+        sources(ok(await run({ sourceFormats: ['jpeg'], existingFiles: 'overwrite' })))
+      ).toEqual(['c.jpg', 'd.JPEG']);
+      expect(
+        sources(ok(await run({ sourceFormats: ['webp', 'png'], existingFiles: 'overwrite' })))
+      ).toEqual(['a.png', 'b.webp', 'sub/e.png', 'sub/f.webp']);
+    });
+
+    it('applies the filter in subdirectories only when recursive', async () => {
+      const flat = ok(await run({ sourceFormats: ['webp'], recursive: false }));
+      expect(sources(flat)).toEqual(['b.webp']);
+      expect(listFiles(out)).toEqual(['b-mobile-100x50@2x.png']);
+    });
+
+    it('rejects files passed explicitly that are not in the selected formats', async () => {
+      const result = await run({ sourceFormats: ['png'] }, [
+        path.join(mixed, 'a.png'),
+        path.join(mixed, 'b.webp'),
+      ]);
+      expect(sources(result)).toEqual(['a.png']);
+      expect(result.ok).toBe(false);
+      expect(result.rejected).toEqual([
+        {
+          input: path.join(mixed, 'b.webp'),
+          error: { code: 'INVALID_IMAGE', message: 'Not a PNG image or a directory' },
+        },
+      ]);
+    });
+
+    it('says which formats were searched when a directory has none', async () => {
+      const result = await run({ sourceFormats: ['avif', 'webp'], recursive: false }, [
+        path.join(mixed, 'sub'),
+        path.join(dir, 'shots'),
+      ]);
+      // `sub` has a WebP; `shots` only has PNGs in subdirectories.
+      expect(sources(result)).toEqual(['sub/f.webp']);
+      expect(result.rejected.map((r) => r.error.message)).toEqual([
+        'No WebP or AVIF images found (use recursive mode to search subdirectories)',
+      ]);
+    });
+
+    it('records the selection in the manifest', async () => {
+      const result = ok(await run({ sourceFormats: ['jpeg', 'png'] }));
+      const manifest = JSON.parse(fs.readFileSync(result.manifestPath!, 'utf8'));
+      expect(manifest.settings.sourceFormats).toEqual(['jpeg', 'png']);
+    });
+
+    it('validates the selection', async () => {
+      for (const sourceFormats of [[], ['gif'], ['png', 'png']] as Array<Array<'png'>>) {
+        await expect(convert(mixed, { sourceFormats })).rejects.toThrow(/Invalid options/);
+      }
+    });
+  });
+
+  describe('manifest paths', () => {
+    const readManifest = (result: ConvertResult) =>
+      JSON.parse(fs.readFileSync(result.manifestPath!, 'utf8'));
+
+    it('shows rejected inputs relative to the working directory, never absolute', async () => {
+      const root = fs.realpathSync(dir); // the working directory is reported with symlinks resolved
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-outside-'));
+      const inputs = [
+        path.join(root, 'shots', 'example.com', 'desktop-1440x900.png'),
+        'missing.png',
+        path.join(root, 'nothing', 'x.png'),
+        outside,
+      ];
+      const cwd = process.cwd();
+      process.chdir(root);
+      try {
+        const result = await convert(inputs, { output: out, formats: ['png'] });
+        // The API result keeps the inputs as given; only the manifest is sanitized.
+        expect(result.rejected.map((r) => r.input)).toEqual(inputs.slice(1));
+
+        const manifest = readManifest(result);
+        expect(manifest.rejected.map((r: { input: string }) => r.input)).toEqual([
+          'missing.png',
+          'nothing/x.png',
+          path.basename(outside), // outside the working directory: only its name
+        ]);
+        const text = JSON.stringify(manifest);
+        for (const absolute of [dir, root, outside]) expect(text).not.toContain(absolute);
+      } finally {
+        process.chdir(cwd);
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    // File permissions do not stop Windows or root from reading the file.
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+      'shows system error messages with the manifest label of the source',
+      async () => {
+        const good = path.join(src, 'example.com', 'desktop-1440x900.png');
+        const locked = path.join(src, 'example.com', 'locked.png');
+        fs.copyFileSync(good, locked);
+        fs.chmodSync(locked, 0);
+        const result = await convert(src, { output: out, recursive: true, formats: ['png'] });
+
+        const failed = result.images.find((image) => image.source === locked);
+        expect(failed?.error?.message).toContain(locked); // the API reports the real path
+        const entry = readManifest(result).images.find(
+          (image: { source: string }) => image.source === 'example.com/locked.png'
+        );
+        expect(entry.error.message).toContain("open 'example.com/locked.png'");
+        expect(JSON.stringify(readManifest(result))).not.toContain(dir);
+      }
+    );
   });
 
   it('throws for invalid options and when there is no input', async () => {
@@ -344,7 +521,8 @@ describe('convert settings', () => {
     const settings = resolveConvertSettings();
     expect(settings).toMatchObject({
       formats: ['png', 'webp'],
-      quality: { webp: 'lossless', avif: 80, jpeg: 90 },
+      sourceFormats: ['png', 'webp', 'avif', 'jpeg'],
+      quality: { webp: 'lossless', avif: 85, jpeg: 90 },
       resize: { upscale: false },
       recursive: false,
       existingFiles: 'skip',
@@ -364,6 +542,7 @@ describe('convert settings', () => {
       output: path.join('shots', 'converted'),
     });
     expect(resolveConvertSettings({ output: 'shots' }, { output: 'here' }).output).toBe('here');
+    expect(resolveConvertSettings({}, { sourceFormats: ['jpeg'] }).sourceFormats).toEqual(['jpeg']);
   });
 });
 
@@ -399,6 +578,7 @@ describe('browser-capture convert (CLI)', () => {
     expect(code).toBe(0);
     for (const text of [
       '--recursive',
+      '--from',
       '--width',
       '--height',
       '--upscale',
@@ -426,15 +606,19 @@ describe('browser-capture convert (CLI)', () => {
     ]);
     expect(code).toBe(0);
     expect(stderr).toContain('Images: 2/2 converted, files: 6/6 written');
+    // The size of the source, then the physical size of what was written.
+    expect(stderr).toContain('80×40 px → 40×20 px [png, webp, avif]');
     expect(listFiles(out)).toEqual([
-      'a.avif',
-      'a.png',
-      'a.webp',
-      'sub/b.avif',
-      'sub/b.png',
-      'sub/b.webp',
+      'a-mobile-20x10@2x.avif',
+      'a-mobile-20x10@2x.png',
+      'a-mobile-20x10@2x.webp',
+      'sub/b-mobile-20x10@2x.avif',
+      'sub/b-mobile-20x10@2x.png',
+      'sub/b-mobile-20x10@2x.webp',
     ]);
-    expect((await sharp(path.join(out, 'sub', 'b.webp')).metadata()).width).toBe(40);
+    expect((await sharp(path.join(out, 'sub', 'b-mobile-20x10@2x.webp')).metadata()).width).toBe(
+      40
+    );
 
     const again = await cli([
       'convert',
@@ -453,6 +637,7 @@ describe('browser-capture convert (CLI)', () => {
     [['convert'], 2, 'missing required argument'],
     [['convert', 'x.png', '--width', '0'], 2, 'positive integer'],
     [['convert', 'x.png', '--formats', 'gif'], 2, 'Unknown format'],
+    [['convert', 'x.png', '--from', 'gif'], 2, 'Unknown format'],
     [['convert', 'x.png', '--webp-quality', 'high'], 2, 'lossless'],
   ])('rejects invalid usage %j (exit %i)', async (args, exit, message) => {
     const { code, stderr } = await cli(args);
@@ -464,7 +649,38 @@ describe('browser-capture convert (CLI)', () => {
     const out = path.join(dir, 'out');
     const { code } = await cli(['convert', path.join(dir, 'in', 'a.png'), '-o', out, '-f', 'jpg']);
     expect(code).toBe(0);
-    expect(listFiles(out)).toEqual(['a.jpg']);
+    expect(listFiles(out)).toEqual(['a-mobile-40x20@2x.jpg']);
+  });
+
+  it('converts only the source formats given to --from (jpg = jpeg)', async () => {
+    await sharp({ create: { width: 80, height: 40, channels: 3, background: '#f90' } })
+      .jpeg()
+      .toFile(path.join(dir, 'in', 'c.jpg'));
+    const input = path.join(dir, 'in');
+
+    const jpegOnly = path.join(dir, 'jpeg-only');
+    const first = await cli(['convert', input, '-r', '--from', 'jpg', '-f', 'png', '-o', jpegOnly]);
+    expect(first.code).toBe(0);
+    expect(first.stderr).toContain('Images: 1/1 converted');
+    expect(listFiles(jpegOnly)).toEqual(['c-mobile-40x20@2x.png']);
+
+    const both = path.join(dir, 'both');
+    const second = await cli([
+      'convert',
+      input,
+      '-r',
+      '--from',
+      'png,jpeg',
+      '-f',
+      'png',
+      '-o',
+      both,
+    ]);
+    expect(second.stderr).toContain('Images: 3/3 converted');
+
+    const none = await cli(['convert', input, '-r', '--from', 'avif', '-o', path.join(dir, 'x')]);
+    expect(none.code).toBe(1);
+    expect(none.stderr).toContain('No AVIF images found');
   });
 
   it('exits 1 when an input is rejected', async () => {

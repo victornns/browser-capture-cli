@@ -22,6 +22,17 @@ import type { CaptureWarning, OperationError } from '../errors.js';
 import type { FileResult } from '../screenshot/export.js';
 import type { ScreenshotOutcome } from '../screenshot/screenshot.js';
 
+/** A viewport as configured: its CSS size and the two scales that turn it into pixels. */
+export interface ViewportSize {
+  /** CSS pixels. */
+  width: number;
+  height: number;
+  /** Capture scale: physical pixels per CSS pixel rendered by Chromium. */
+  deviceScaleFactor: number;
+  /** Pixels per CSS pixel of the exported files (`≤ deviceScaleFactor`). */
+  outputScaleFactor: number;
+}
+
 /** A URL, or a URL with its own settings. */
 export type Target = string | URL | UrlConfig;
 
@@ -39,6 +50,8 @@ export type ProgressEvent =
       total: number;
       /** Position of this job in `CaptureResult.screenshots`. */
       jobIndex: number;
+      /** The job's viewport as configured: CSS size and scales (`result` reports physical pixels). */
+      viewportSize: ViewportSize;
     }
   | {
       type: 'retry';
@@ -198,6 +211,12 @@ export interface ConvertOptions {
   config?: BrowserCaptureConfig;
   /** Output formats. Default: `['png', 'webp']` (both lossless). */
   formats?: ImageFormat[];
+  /**
+   * Source formats to convert; other images are ignored in directories and rejected when passed
+   * as files. Recognized by file extension (`.jpg` and `.jpeg` are `jpeg`); the content is
+   * validated when the image is read. Default: all of `IMAGE_FORMATS`.
+   */
+  sourceFormats?: ImageFormat[];
   quality?: QualitySettings;
   /** Proportional resize; the original dimensions are kept without it. */
   resize?: ResizeSettings;

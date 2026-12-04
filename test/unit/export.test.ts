@@ -3,14 +3,20 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { encodeImage, exportImage, transformedSize } from '../../src/screenshot/export.js';
+import {
+  combinedFileError,
+  encodeImage,
+  exportImage,
+  planExistingFiles,
+  transformedSize,
+} from '../../src/screenshot/export.js';
 import { embedPngXmp, fingerprintXmp, readFingerprint } from '../../src/screenshot/fingerprint.js';
 import { type CapturedImage, readPngSize } from '../../src/screenshot/image.js';
 import { symlinkOrSkip } from '../helpers/files.js';
 
 const QUALITY: { webp: number | 'lossless'; avif: number; jpeg: number } = {
   webp: 'lossless',
-  avif: 80,
+  avif: 85,
   jpeg: 90,
 };
 const MAX_PIXELS = 50_000_000;
@@ -130,6 +136,77 @@ describe('transformedSize', () => {
       width: 400,
       height: 200,
     });
+  });
+});
+
+describe('combinedFileError', () => {
+  it('keeps a common code and lists every message by format', () => {
+    const error = (code: 'FILE_EXISTS' | 'EXPORT_FAILED', message: string) => ({ code, message });
+    expect(
+      combinedFileError([
+        { format: 'png', error: error('FILE_EXISTS', 'a') },
+        { format: 'webp', error: error('FILE_EXISTS', 'b') },
+      ])
+    ).toEqual({ code: 'FILE_EXISTS', message: 'png: a; webp: b' });
+    expect(
+      combinedFileError([
+        { format: 'png', error: error('FILE_EXISTS', 'a') },
+        { format: 'avif', error: error('EXPORT_FAILED', 'b') },
+      ]).code
+    ).toBe('EXPORT_FAILED');
+  });
+});
+
+describe('planExistingFiles', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-existing-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const fingerprint = 'a'.repeat(64);
+  const planned = (format: 'png' | 'webp') => ({
+    format,
+    relativePath: `x.${format}`,
+    path: path.join(dir, `x.${format}`),
+    fingerprint,
+  });
+  const owner = { url: 'https://example.com/', viewport: 'desktop' };
+
+  it('keeps matching files, rewrites stale ones with overwrite and writes missing ones', async () => {
+    const image = await pngImage(20, 10);
+    const [png, webp] = [planned('png'), planned('webp')];
+    fs.writeFileSync(
+      png.path,
+      await encodeImage(image.buffer, 'png', QUALITY, MAX_PIXELS, fingerprint)
+    );
+    fs.writeFileSync(webp.path, 'not produced by us');
+    const missing = { ...planned('png'), relativePath: 'y.png', path: path.join(dir, 'y.png') };
+
+    const plan = await planExistingFiles([png, webp, missing], 'skip', owner);
+    expect(plan.settled).toEqual([
+      expect.objectContaining({ ...owner, format: 'png', status: 'skipped', reason: 'exists' }),
+    ]);
+    expect(plan.toWrite).toEqual([webp, missing]);
+    expect([plan.commitPolicy(webp), plan.commitPolicy(missing)]).toEqual(['overwrite', 'skip']);
+  });
+
+  it('fails existing files with "error" and never marks them stale', async () => {
+    const png = planned('png');
+    fs.writeFileSync(png.path, 'existing');
+    const plan = await planExistingFiles([png], 'error', owner);
+    expect(plan.toWrite).toEqual([]);
+    expect(plan.settled).toEqual([
+      expect.objectContaining({
+        status: 'failed',
+        error: expect.objectContaining({ code: 'FILE_EXISTS' }),
+      }),
+    ]);
+    expect(plan.commitPolicy(png)).toBe('error');
   });
 });
 

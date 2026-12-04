@@ -51,13 +51,17 @@ capture(targets, options)
 ## Image conversion (`api/convert.ts`)
 
 `convert()` needs no browser or network. Inputs (files, directories; recursive scan skips the output directory and
-symlinks) become jobs with a planned output via `OutputRegistry.planFile()` (structure mirrored for directories,
+symlinks) are filtered by `sourceFormats` (file extension, `SOURCE_EXTENSIONS`; a non-matching explicit file is
+rejected, a non-matching file in a directory is ignored) and become jobs with a planned output via `OutputRegistry.planFile()` (structure mirrored for directories;
+name from `convertBaseName()`, `<name>-<viewport>-<w>x<h>@2x` with the preset picked from the image width (the height is the image's; capture names with `-fullpage`/`-viewport`, or from earlier versions, are recognized and not prefixed again);
 numeric suffix + `FILENAME_COLLISION` on clashes). Per job: read source → fingerprint = SHA-256 of
 (source content, format, quality, resize) → `checkExisting` (same policy code as capture) → one Sharp decode →
 `exportImage` with an `ImageTransform` (`transformedSize()` computes the proportional box fit, never enlarging
 unless `upscale`; Sharp resizes to that exact size with Lanczos3; PNG re-encoded losslessly). A target that is the same inode as its source is rejected. Same
 queue, atomic commit, path safety and manifest (`command: 'convert'`) as `capture()`; output defaults to
-`<output>/converted`.
+`<output>/converted`. The convert manifest shows rejected inputs through `displayPath()` (relative to the working
+directory, else the last segment) and replaces absolute source and input paths in messages by what the manifest
+shows (`<output>` for the output root), so system errors such as `EACCES … open '/abs/x.png'` do not leak them.
 
 ## Screenshot pipeline (`screenshot/`)
 
@@ -92,7 +96,13 @@ takeScreenshot(url, viewport, plan)
 - **Status**: `success` (captured; all files written or kept), `skipped` (all files existed, no navigation),
   `partial` (some files failed), `failed` (nothing written), `cancelled` (abort/stop/time limit; files written
   before the interruption are reported).
-- **Output** (`screenshot/naming.ts`, `security/output.ts`): `<host>/<path>/<variant>.<format>`; directories follow the
+- **Names are the request, not the result**: `captureBaseName()` encodes viewport, CSS width, scales and mode
+  (`-fullpage` / `-viewport`), all known before navigating; the height only for `-viewport`, where it is the image's.
+  The final size of a full-page image (and its per-format crop) is not part of it on purpose:
+  paths are resolved and `existingFiles` is applied before the browser opens, and the fingerprint, the planned
+  `relativePath` of failed/cancelled files and `OutputRegistry` collision handling rely on that. Final sizes are
+  reported by the results, the manifest and the progress event (`viewportSize` + `files[].width/height`).
+- **Output** (`screenshot/naming.ts`, `security/output.ts`): `<host>/<path>/<variant>.<format>` (variant: `<viewport>-<width>[x<height>][@<dpr>x][-out<n>x]-fullpage|viewport[-dark]`); directories follow the
   route without hash suffixes; `OutputRegistry` gives a numeric file-name suffix + `FILENAME_COLLISION` warning when
   distinct URLs share a name; the existing-files policy is checked before navigating and again at commit
   (temp file + rename for `overwrite`, hard link / exclusive copy otherwise); directories are created level by level
@@ -100,7 +110,9 @@ takeScreenshot(url, viewport, plan)
 - **Limits** (`config/viewports.ts`): viewports are validated against `maxHeight`/`maxPixels` and the 16383 px
   WebP/AVIF width limit at resolution time; full-page height is clipped to `maxCssHeight()`; auto-scroll stops at that
   height or `scrollTimeout`; readiness waits share `readyTimeout`.
-- **Abort**: checked between steps; waits use `signal`; the session closes the contexts on abort. An aborted capture
+- **Abort**: checked between steps; waits use `signal`; the session closes the contexts on abort. Page creation is
+  raced against the signal (`withPage`): Puppeteer's `newPage()` cannot be interrupted and, when the context is
+  closed while the target is being created, waits 30 s for a target that never comes. An aborted capture
   throws `CaptureInterruptedError` instead of being recorded as a failure.
 - The crawler keeps its own page setup: `networkidle2` navigation and font/media blocking (link discovery only).
 
@@ -127,7 +139,9 @@ crawlFrom(target, settings)                       deadline = start + maxDuration
 - **Frontier**: array + head index (O(1) dequeue), `Set`-based dedup, bounded.
 - robots.txt and sitemaps are fetched with `security/http.ts` (Node http/https), not Chromium: guard check on every
   hop, pinned DNS lookup at connection time (no rebinding), size limits before/after gunzip, timeouts, abort.
-- Sitemaps are parsed with bounded regexes (no XML parser: no DTD/entity expansion, no XXE).
+- Sitemaps are parsed by scanning `<loc>` open/close tags separately (no XML parser: no DTD/entity expansion, no
+  XXE; linear even for unclosed tags). robots.txt rules are matched part by part with `indexOf` (no regular
+  expressions: no backtracking on rules such as `/a*a*a*b`).
 - Functions passed to `page.evaluate` must not declare named inner functions (bundlers with `keepNames` inject a
   `__name` helper that does not exist in the page).
 

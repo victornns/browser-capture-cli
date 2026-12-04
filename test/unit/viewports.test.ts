@@ -16,7 +16,7 @@ describe('viewport presets', () => {
       Object.values(VIEWPORTS).map((v) => [v.name, v.width, v.height, v.deviceScaleFactor])
     ).toEqual([
       ['mobile', 420, 932, 2],
-      ['tablet', 768, 1024, 2],
+      ['tablet', 820, 1180, 2],
       ['desktop', 1440, 900, 2],
       ['wide', 1920, 1080, 2],
     ]);
@@ -259,7 +259,7 @@ describe('capture options resolution', () => {
       userAgent: s.userAgent,
     }).toEqual({
       formats: ['png', 'webp'],
-      quality: { webp: 'lossless', avif: 80, jpeg: 90 },
+      quality: { webp: 'lossless', avif: 85, jpeg: 90 },
       fullPage: true,
       autoScroll: true,
       waitForFonts: true,

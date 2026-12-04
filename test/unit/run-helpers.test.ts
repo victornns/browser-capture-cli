@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
-import { createRunId, redactUrl } from '../../src/api/manifest.js';
+import { createRunId, displayPath } from '../../src/api/manifest.js';
+import * as path from 'node:path';
 import { resolveTargetSettings } from '../../src/config/resolve.js';
 import type { TargetSettings } from '../../src/config/types.js';
 import { captureFingerprint } from '../../src/screenshot/fingerprint.js';
-import { redactText } from '../../src/security/redact.js';
+import { redactText, redactUrl } from '../../src/security/redact.js';
 import { runQueue } from '../../src/api/queue.js';
 import { isTransientError, retryBackoff } from '../../src/api/retry.js';
 import { DEFAULT_RUN_SETTINGS } from '../../src/config/defaults.js';
@@ -213,5 +214,21 @@ describe('run settings', () => {
     ['zero jobs', { maxJobs: 0 }],
   ])('rejects %s', (_label, input) => {
     expect(() => parseConfig(input)).toThrow(ConfigError);
+  });
+});
+
+describe('displayPath', () => {
+  const cwd = path.resolve('project');
+
+  it('shows paths inside the working directory relative to it, with forward slashes', () => {
+    expect(displayPath(path.join(cwd, 'shots', 'a.png'), cwd)).toBe('shots/a.png');
+    expect(displayPath(path.join(cwd, '..foo', 'a.png'), cwd)).toBe('..foo/a.png');
+    expect(displayPath(cwd, cwd)).toBe('.');
+  });
+
+  it('shows only the last segment of paths outside it, never an absolute path', () => {
+    expect(displayPath(path.resolve('other', 'shots', 'a.png'), cwd)).toBe('a.png');
+    expect(displayPath(path.resolve(cwd, '..'), cwd)).toBe(path.basename(path.resolve(cwd, '..')));
+    expect(path.isAbsolute(displayPath(path.resolve('elsewhere', 'x'), cwd))).toBe(false);
   });
 });

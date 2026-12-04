@@ -33,8 +33,25 @@ function decodeEntities(value: string): string {
   });
 }
 
-const LOC =
-  /<(?:[\w-]+:)?loc\b[^>]*>\s*(?:<!\[CDATA\[([\s\S]*?)\]\]>|([\s\S]*?))\s*<\/(?:[\w-]+:)?loc>/gi;
+// Opening and closing tags are matched separately, and attributes cannot span a `<`, so
+// extraction stays linear in the document size even for hostile input (no `</loc>`, no `>`).
+const LOC_OPEN = /<(?:[\w-]+:)?loc\b[^<>]*>/gi;
+const LOC_CLOSE = /<\/(?:[\w-]+:)?loc\s*>/gi;
+const CDATA = /^<!\[CDATA\[([\s\S]*)\]\]>$/;
+
+/** Contents of each `<loc>` element (namespace prefixes allowed), in document order. */
+function* locValues(content: string): Generator<string> {
+  const open = new RegExp(LOC_OPEN);
+  const close = new RegExp(LOC_CLOSE);
+  while (open.exec(content)) {
+    close.lastIndex = open.lastIndex;
+    const end = close.exec(content);
+    if (!end) return; // no closing tag left: nothing more can be read
+    const raw = content.slice(open.lastIndex, end.index).trim();
+    yield CDATA.exec(raw)?.[1]?.trim() ?? raw;
+    open.lastIndex = close.lastIndex;
+  }
+}
 
 export function parseSitemap(
   text: string,
@@ -57,9 +74,9 @@ export function parseSitemap(
     return { kind, locs };
   }
 
-  for (const match of content.matchAll(LOC)) {
+  for (const loc of locValues(content)) {
     if (locs.length >= maxEntries) break;
-    const value = decodeEntities((match[1] ?? match[2] ?? '').trim());
+    const value = decodeEntities(loc);
     if (value) locs.push(value);
   }
   return { kind, locs };

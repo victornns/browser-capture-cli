@@ -1,4 +1,4 @@
-import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
+import type { LookupAddress, LookupOptions } from 'node:dns';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
 import type { NetworkSettings } from '../config/types.js';
 import { BrowserCaptureError, errorMessage } from '../errors.js';
-import { isPrivateAddress, type NetworkGuard } from './network.js';
+import { type HostLookup, isPrivateAddress, type NetworkGuard, systemLookup } from './network.js';
 
 /**
  * Minimal, policy-enforcing HTTP(S) GET used for robots.txt and sitemaps (outside Chromium).
@@ -21,18 +21,8 @@ import { isPrivateAddress, type NetworkGuard } from './network.js';
 
 const gunzipAsync = promisify(gunzip);
 
-export type HostResolver = (hostname: string) => Promise<string[]>;
-
-const systemResolver: HostResolver = (hostname) =>
-  new Promise((resolve, reject) => {
-    dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
-      if (error) reject(error);
-      else resolve(addresses.map((a) => a.address));
-    });
-  });
-
 /** A `net` lookup function that refuses to connect to private or reserved addresses. */
-export function createPinnedLookup(resolver: HostResolver = systemResolver): LookupFunction {
+export function createPinnedLookup(resolver: HostLookup = systemLookup): LookupFunction {
   const lookup = (
     hostname: string,
     options: LookupOptions,

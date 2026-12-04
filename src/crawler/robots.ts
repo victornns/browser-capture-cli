@@ -10,8 +10,12 @@
 
 interface Rule {
   allow: boolean;
+  /** Length of the rule as written (precedence). */
   length: number;
-  regex: RegExp;
+  /** Literal parts between `*` wildcards. */
+  parts: string[];
+  /** A trailing `$`: the path must end where the rule ends. */
+  anchored: boolean;
 }
 
 interface Group {
@@ -28,14 +32,34 @@ export interface RobotsRules {
   sitemaps: string[];
 }
 
-function ruleRegExp(pattern: string): RegExp {
+function parseRule(allow: boolean, pattern: string): Rule {
   const anchored = pattern.endsWith('$');
   const body = anchored ? pattern.slice(0, -1) : pattern;
-  const source = body
-    .split('*')
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-    .join('.*');
-  return new RegExp(`^${source}${anchored ? '$' : ''}`);
+  return { allow, length: pattern.length, parts: body.split('*'), anchored };
+}
+
+/**
+ * Whether `path` matches a rule: the first part is a prefix, the others follow in order
+ * (each `*` matches any run of characters). Taking the earliest occurrence of each part is
+ * always optimal, so this needs no backtracking and stays linear for hostile patterns such
+ * as `/a*a*a*a*b` (a regular expression would backtrack exponentially).
+ */
+function matchesRule(path: string, rule: Rule): boolean {
+  const { parts, anchored } = rule;
+  const first = parts[0]!;
+  if (!path.startsWith(first)) return false;
+  if (parts.length === 1) return !anchored || path.length === first.length;
+
+  let position = first.length;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const index = path.indexOf(parts[i]!, position);
+    if (index === -1) return false;
+    position = index + parts[i]!.length;
+  }
+  const last = parts.at(-1)!;
+  if (!anchored) return path.indexOf(last, position) !== -1;
+  // Anchored: the last part must end the path, after everything matched so far.
+  return path.length - last.length >= position && path.endsWith(last);
 }
 
 export const ALLOW_ALL: RobotsRules = Object.freeze({
@@ -81,13 +105,7 @@ export function parseRobotsTxt(text: string, productToken: string): RobotsRules 
       }
     } else if (current && (key === 'allow' || key === 'disallow')) {
       // An empty Disallow allows everything: nothing to add.
-      if (value) {
-        current.rules.push({
-          allow: key === 'allow',
-          length: value.length,
-          regex: ruleRegExp(value),
-        });
-      }
+      if (value) current.rules.push(parseRule(key === 'allow', value));
     } else if (current && key === 'crawl-delay') {
       const seconds = Number(value);
       if (Number.isFinite(seconds) && seconds >= 0) current.crawlDelay = seconds * 1000;
@@ -108,7 +126,7 @@ export function parseRobotsTxt(text: string, productToken: string): RobotsRules 
       const target = url.pathname + url.search;
       let best: Rule | undefined;
       for (const rule of rules) {
-        if (!rule.regex.test(target)) continue;
+        if (!matchesRule(target, rule)) continue;
         if (!best || rule.length > best.length || (rule.length === best.length && rule.allow)) {
           best = rule;
         }

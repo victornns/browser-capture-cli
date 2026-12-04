@@ -1,9 +1,7 @@
-import { lookup as dnsLookup } from 'node:dns';
 import * as http from 'node:http';
 import { isIP, type Socket, connect as netConnect } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { DNS_LOOKUP_TIMEOUT } from '../config/defaults.js';
-import { isPrivateAddress } from './network.js';
+import { type HostLookup, isPrivateAddress, lookupWithTimeout, systemLookup } from './network.js';
 
 /**
  * Local forward proxy that enforces the private-network policy at connection time.
@@ -20,11 +18,9 @@ import { isPrivateAddress } from './network.js';
  * The proxy listens on 127.0.0.1 only, on a random port, for the duration of a session.
  */
 
-export type ProxyResolver = (hostname: string) => Promise<string[]>;
-
 export interface PolicyProxyOptions {
   /** DNS resolver override (tests). */
-  resolve?: ProxyResolver;
+  resolve?: HostLookup;
   /** Address policy override (tests). Default: {@link isPrivateAddress}. */
   isBlocked?: (address: string) => boolean;
 }
@@ -49,22 +45,7 @@ const HOP_BY_HOP = new Set([
   'upgrade',
 ]);
 
-const systemResolve: ProxyResolver = (hostname) =>
-  new Promise((resolve, reject) => {
-    dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
-      if (error) reject(error);
-      else resolve(addresses.map((a) => a.address));
-    });
-  });
-
 class PolicyRefusal extends Error {}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`DNS lookup timed out after ${ms}ms`)), ms);
-    promise.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
 
 /** Parses `host:port` / `[v6]:port` from a CONNECT request. */
 function parseAuthority(authority: string): { host: string; port: number } | undefined {
@@ -87,7 +68,7 @@ function filterHeaders(raw: string[]): string[] {
 }
 
 export async function startPolicyProxy(options: PolicyProxyOptions = {}): Promise<PolicyProxy> {
-  const resolve = options.resolve ?? systemResolve;
+  const resolve = options.resolve ?? systemLookup;
   const isBlocked = options.isBlocked ?? isPrivateAddress;
   const sockets = new Set<Duplex>();
   let blocked = 0;
@@ -98,7 +79,7 @@ export async function startPolicyProxy(options: PolicyProxyOptions = {}): Promis
     if (lower === 'localhost' || lower.endsWith('.localhost')) {
       throw new PolicyRefusal(`${host} is a loopback host`);
     }
-    const addresses = isIP(lower) ? [lower] : await withTimeout(resolve(lower), DNS_LOOKUP_TIMEOUT);
+    const addresses = isIP(lower) ? [lower] : await lookupWithTimeout(resolve, lower);
     if (addresses.length === 0) throw new Error(`${host} did not resolve`);
     const denied = addresses.find(isBlocked);
     if (denied) throw new PolicyRefusal(`${host} resolves to private or reserved address`);

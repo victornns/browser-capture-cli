@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import {
   AVIF_CHROMA_SUBSAMPLING,
   FORMAT_MAX_DIMENSION,
+  JPEG_CHROMA_SUBSAMPLING,
   WEBP_LOSSLESS_EFFORT,
 } from '../config/defaults.js';
 import type {
@@ -140,7 +141,7 @@ async function encode(
     // No alpha channel: transparency is flattened onto white.
     image = image
       .flatten({ background: '#ffffff' })
-      .jpeg({ quality: quality.jpeg, chromaSubsampling: '4:4:4' });
+      .jpeg({ quality: quality.jpeg, chromaSubsampling: JPEG_CHROMA_SUBSAMPLING });
   } else {
     image = image.avif({ quality: quality.avif, chromaSubsampling: AVIF_CHROMA_SUBSAMPLING });
   }
@@ -201,6 +202,57 @@ export async function checkExisting(
   }
 }
 
+export interface ExistingFilesPlan {
+  /** Files that still need encoding and committing. */
+  toWrite: PlannedFile[];
+  /** Files settled before any work: kept (`skip`, fingerprint matches) or failed. */
+  settled: FileResult[];
+  /** Commit policy per file: stale files found under `skip` are replaced. */
+  commitPolicy: (file: PlannedFile) => ExistingFilesPolicy;
+}
+
+/** Applies {@link checkExisting} to every planned file (shared by capture and convert). */
+export async function planExistingFiles(
+  files: PlannedFile[],
+  policy: ExistingFilesPolicy,
+  owner: Pick<FileBase, 'url' | 'viewport'>
+): Promise<ExistingFilesPlan> {
+  const toWrite: PlannedFile[] = [];
+  const settled: FileResult[] = [];
+  const stale = new Set<PlannedFile>();
+  for (const file of files) {
+    const { fingerprint: _fingerprint, ...fields } = file;
+    const base: FileBase = { ...owner, ...fields };
+    const state = await checkExisting(file, policy);
+    if (state.action === 'write') {
+      if (state.stale) stale.add(file);
+      toWrite.push(file);
+    } else if (state.action === 'skip') {
+      settled.push({ ...base, status: 'skipped', reason: 'exists', bytes: state.bytes });
+    } else {
+      settled.push({ ...base, status: 'failed', error: state.error });
+    }
+  }
+  return {
+    toWrite,
+    settled,
+    commitPolicy: (file) => (stale.has(file) ? 'overwrite' : policy),
+  };
+}
+
+/**
+ * One error for several failed files: their common code (or `EXPORT_FAILED` when they
+ * differ) and every message, prefixed by its format.
+ */
+export function combinedFileError(
+  failures: ReadonlyArray<Pick<FileFailure, 'format' | 'error'>>
+): OperationError {
+  const code = failures.every((f) => f.error.code === failures[0]!.error.code)
+    ? failures[0]!.error.code
+    : 'EXPORT_FAILED';
+  return { code, message: failures.map((f) => `${f.format}: ${f.error.message}`).join('; ') };
+}
+
 export interface ExportOptions {
   url: string;
   viewport: string;
@@ -209,7 +261,7 @@ export interface ExportOptions {
   maxPixels: number;
   /** Resize/downscale and re-encode PNG (see {@link ImageTransform}). */
   transform?: ImageTransform;
-  /** Commit policy per file (`overwrite` for stale files under `skip`). */
+  /** Commit policy per file (see {@link ExistingFilesPlan.commitPolicy}). */
   policy: (file: PlannedFile) => ExistingFilesPolicy;
   signal?: AbortSignal;
 }

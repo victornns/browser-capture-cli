@@ -1,11 +1,51 @@
 import type {
   CaptureResult,
+  ConvertFileResult,
   ConvertProgressEvent,
   ConvertResult,
   CrawlResult,
+  FileResult,
   ProgressEvent,
+  ViewportSize,
 } from '../index.js';
 import { redactText } from '../security/redact.js';
+
+/**
+ * The viewport as configured, then how it becomes pixels: `420×932 @2x` is a 420×932 CSS viewport
+ * captured at 2×; `1440×900 @3x (out 1x)` was captured at 3× and exported at 1×. The scale is
+ * always shown, so a physical size can never be mistaken for a CSS size.
+ */
+export function describeViewport(size: ViewportSize): string {
+  const output =
+    size.outputScaleFactor === size.deviceScaleFactor ? '' : ` (out ${size.outputScaleFactor}x)`;
+  return `${size.width}×${size.height} @${size.deviceScaleFactor}x${output}`;
+}
+
+/**
+ * Dimensions of the files that were written, in physical pixels, grouped by size in format
+ * order: `840×6852 px [png, webp, avif]`. Formats cropped to their maximum dimension differ from
+ * the others and form their own group: `840×20000 px [png], 840×16383 px [webp, avif]`.
+ * Empty when nothing was written.
+ */
+export function describeExports(
+  files: ReadonlyArray<{ format: string; width: number; height: number }>
+): string {
+  const groups = new Map<string, string[]>();
+  for (const { format, width, height } of files) {
+    const size = `${width}×${height} px`;
+    groups.set(size, [...(groups.get(size) ?? []), format]);
+  }
+  return [...groups].map(([size, formats]) => `${size} [${formats.join(', ')}]`).join(', ');
+}
+
+/** The files a run wrote (success), with their dimensions. */
+function writtenFiles(files: ReadonlyArray<FileResult | ConvertFileResult>) {
+  return files.flatMap((file) =>
+    file.status === 'success'
+      ? [{ format: file.format, width: file.width, height: file.height }]
+      : []
+  );
+}
 
 /**
  * Terminal output for the CLI. Progress and summaries go to stderr. Credentials and
@@ -59,17 +99,15 @@ export function createReporter(output: (text: string) => void) {
         case 'screenshot': {
           const { result, index, total } = event;
           const percent = Math.round((index / total) * 100);
-          const written = result.files
-            .filter((file) => file.status === 'success')
-            .map((file) => file.format);
+          const written = describeExports(writtenFiles(result.files));
           const kept = result.files.filter((file) => file.status === 'skipped').length;
-          const size = result.width !== undefined ? ` ${result.width}×${result.height}` : '';
           const status = result.ok
             ? ''
             : ` ${result.status.toUpperCase()}: ${result.error.message}`;
           write(
-            `[${index}/${total}] (${percent}%) ${result.url} (${result.viewport})${size}` +
-              (written.length ? ` [${written.join(', ')}]` : '') +
+            `[${index}/${total}] (${percent}%) ${result.url} (${result.viewport}) ` +
+              describeViewport(event.viewportSize) +
+              (written ? ` → ${written}` : '') +
               (kept ? ` (${kept} existing file(s) kept)` : '') +
               (result.attempts > 1 ? ` after ${result.attempts} attempts` : '') +
               (result.status === 'skipped' ? ' SKIPPED: already captured' : status) +
@@ -114,13 +152,13 @@ export function createReporter(output: (text: string) => void) {
         case 'image': {
           const { result, index, total } = event;
           const percent = Math.round((index / total) * 100);
-          const written = result.files
-            .filter((file) => file.status === 'success')
-            .map((file) => `${file.format} ${file.width}×${file.height}`);
+          const written = describeExports(writtenFiles(result.files));
           const kept = result.files.filter((file) => file.status === 'skipped').length;
+          // The source's size is in physical pixels, like the files'; nothing is known of its CSS size.
+          const source = result.width !== undefined ? ` ${result.width}×${result.height} px` : '';
           write(
-            `[${index}/${total}] (${percent}%) ${result.source}` +
-              (written.length ? ` [${written.join(', ')}]` : '') +
+            `[${index}/${total}] (${percent}%) ${result.source}${source}` +
+              (written ? ` → ${written}` : '') +
               (kept ? ` (${kept} existing file(s) kept)` : '') +
               (result.status === 'skipped' ? ' SKIPPED: already converted' : '') +
               (result.ok ? '' : ` ${result.status.toUpperCase()}: ${result.error?.message}`) +

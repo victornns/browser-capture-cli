@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   captureBaseName,
+  convertBaseName,
+  viewportForWidth,
   hostDirectory,
   OutputRegistry,
   pageDirectory,
@@ -91,32 +93,101 @@ describe('sanitizeSegment', () => {
 });
 
 describe('captureBaseName', () => {
-  it('follows <viewport>-<width>x<height> and encodes non-default capture modes', () => {
-    expect(captureBaseName(variant())).toBe('desktop-1440x900');
+  const retina = { name: 'desktop', width: 1440, height: 900, deviceScaleFactor: 2 };
+
+  it('names full-page captures by width: their height is the page, unknown before capturing', () => {
+    expect(captureBaseName(variant())).toBe('desktop-1440-fullpage');
     expect(
       captureBaseName(
         variant({ viewport: { name: 'Retina', width: 800, height: 600, deviceScaleFactor: 2 } })
       )
-    ).toBe('retina-800x600@2x');
+    ).toBe('retina-800@2x-fullpage');
     expect(
       captureBaseName(
         variant({ viewport: { name: 'x', width: 800, height: 600, deviceScaleFactor: 1.5 } })
       )
-    ).toBe('x-800x600@1.5x');
+    ).toBe('x-800@1.5x-fullpage');
+    expect(captureBaseName(variant({ colorScheme: 'dark' }))).toBe('desktop-1440-fullpage-dark');
+  });
+
+  it('names viewport-only captures by width and height: the image is exactly that size', () => {
     expect(captureBaseName(variant({ fullPage: false }))).toBe('desktop-1440x900-viewport');
-    const retina = { name: 'desktop', width: 1440, height: 900, deviceScaleFactor: 2 };
-    expect(captureBaseName(variant({ viewport: retina }))).toBe('desktop-1440x900@2x');
-    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 2 } }))).toBe(
-      'desktop-1440x900@2x'
+    expect(captureBaseName(variant({ viewport: retina, fullPage: false }))).toBe(
+      'desktop-1440x900@2x-viewport'
     );
-    // Capture scale and output scale are both encoded when the capture was downscaled.
+    expect(captureBaseName(variant({ fullPage: false, colorScheme: 'dark' }))).toBe(
+      'desktop-1440x900-viewport-dark'
+    );
+  });
+
+  it('encodes the output scale only when the capture was downscaled', () => {
+    expect(captureBaseName(variant({ viewport: retina }))).toBe('desktop-1440@2x-fullpage');
+    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 2 } }))).toBe(
+      'desktop-1440@2x-fullpage'
+    );
+    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 1 } }))).toBe(
+      'desktop-1440@2x-out1x-fullpage'
+    );
+    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 1.5 } }))).toBe(
+      'desktop-1440@2x-out1.5x-fullpage'
+    );
     expect(
       captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 1 }, fullPage: false }))
     ).toBe('desktop-1440x900@2x-out1x-viewport');
-    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 1.5 } }))).toBe(
-      'desktop-1440x900@2x-out1.5x'
+  });
+
+  it('does not depend on the viewport height of a full-page capture, only on its width', () => {
+    const tall = { ...retina, height: 1200 };
+    expect(captureBaseName(variant({ viewport: tall }))).toBe(
+      captureBaseName(variant({ viewport: retina }))
     );
-    expect(captureBaseName(variant({ colorScheme: 'dark' }))).toBe('desktop-1440x900-dark');
+    // Viewport-only captures are as tall as the viewport, so there the height tells them apart.
+    expect(captureBaseName(variant({ viewport: tall, fullPage: false }))).not.toBe(
+      captureBaseName(variant({ viewport: retina, fullPage: false }))
+    );
+  });
+});
+
+describe('convertBaseName', () => {
+  it('names images like captures, with the preset chosen from the physical width', () => {
+    expect(convertBaseName('hero', 2880, 1800)).toBe('hero-desktop-1440x900@2x');
+    expect(convertBaseName('hero', 840, 1864)).toBe('hero-mobile-420x932@2x');
+    expect(convertBaseName('hero', 1500, 900)).toBe('hero-tablet-750x450@2x');
+    expect(convertBaseName('hero', 100, 50)).toBe('hero-mobile-50x25@2x');
+  });
+
+  it('moves up to the next preset when the width exceeds one, capping at wide', () => {
+    expect(
+      [840, 841, 1640, 1641, 2880, 2881, 3840, 3841, 9000].map((w) => viewportForWidth(w).name)
+    ).toEqual(['mobile', 'tablet', 'tablet', 'desktop', 'desktop', 'wide', 'wide', 'wide', 'wide']);
+  });
+
+  it('does not repeat the viewport and size of a source already named like a capture', () => {
+    expect(convertBaseName('desktop-1440x900@2x', 2880, 1800)).toBe('desktop-1440x900@2x');
+    expect(convertBaseName('desktop-1440x900@2x-out1x-dark', 1440, 900)).toBe(
+      'tablet-720x450@2x-dark'
+    );
+    expect(convertBaseName('site-mobile-420x932@2x-viewport', 840, 932)).toBe(
+      'site-mobile-420x466@2x-viewport'
+    );
+    expect(convertBaseName('desktopwide', 2880, 1800)).toBe('desktopwide-desktop-1440x900@2x');
+  });
+
+  it('recognizes full-page capture names, which have no height, and gives them the real one', () => {
+    // 840×6852 px, e.g. the capture `mobile-420@2x-fullpage.png`: the height is known now.
+    expect(convertBaseName('mobile-420@2x-fullpage', 840, 6852)).toBe('mobile-420x3426@2x');
+    expect(convertBaseName('desktop-1440@2x-fullpage-dark', 2880, 1800)).toBe(
+      'desktop-1440x900@2x-dark'
+    );
+    expect(convertBaseName('site-wide-1920@2x-out1x-fullpage', 1920, 3000)).toBe(
+      'site-desktop-960x1500@2x'
+    );
+  });
+
+  it('keeps the -viewport marker, which already comes with the real height', () => {
+    expect(convertBaseName('mobile-420x932@2x-viewport', 840, 1864)).toBe(
+      'mobile-420x932@2x-viewport'
+    );
   });
 });
 
@@ -125,10 +196,10 @@ describe('OutputRegistry', () => {
     const plan = new OutputRegistry().plan('https://example.com/docs', variant(), ['png', 'avif']);
     expect(plan).toEqual({
       directory: ['example.com', 'docs'],
-      baseName: 'desktop-1440x900',
+      baseName: 'desktop-1440-fullpage',
       files: {
-        png: 'example.com/docs/desktop-1440x900.png',
-        avif: 'example.com/docs/desktop-1440x900.avif',
+        png: 'example.com/docs/desktop-1440-fullpage.png',
+        avif: 'example.com/docs/desktop-1440-fullpage.avif',
       },
       collided: false,
     });
@@ -138,7 +209,7 @@ describe('OutputRegistry', () => {
     const registry = new OutputRegistry();
     registry.plan('https://example.com/', variant(), ['png']);
     const second = registry.plan('https://example.com/', variant(), ['png']);
-    expect(second.baseName).toBe('desktop-1440x900-2');
+    expect(second.baseName).toBe('desktop-1440-fullpage-2');
     expect(second.collided).toBe(true);
   });
 
@@ -151,9 +222,9 @@ describe('OutputRegistry', () => {
     ];
     const plans = urls.map((url) => registry.plan(url, variant(), ['png', 'webp']));
     expect(plans.map((p) => p.files.png)).toEqual([
-      'example.com/about/desktop-1440x900.png',
-      'example.com/about/desktop-1440x900-2.png',
-      'example.com/about/desktop-1440x900-3.png',
+      'example.com/about/desktop-1440-fullpage.png',
+      'example.com/about/desktop-1440-fullpage-2.png',
+      'example.com/about/desktop-1440-fullpage-3.png',
     ]);
     expect(plans.map((p) => p.collided)).toEqual([false, true, true]);
   });

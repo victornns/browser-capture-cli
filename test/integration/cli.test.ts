@@ -140,10 +140,10 @@ describe('CLI', () => {
       expect(stderr).toMatch(/Manifest: .*_manifests/);
       const host = hostDir(server.url('/'));
       expect(listFiles(dir)).toEqual([
-        `${host}/about/desktop-1440x900.png`,
-        `${host}/about/mobile-420x932.png`,
-        `${host}/index/desktop-1440x900.png`,
-        `${host}/index/mobile-420x932.png`,
+        `${host}/about/desktop-1440-fullpage.png`,
+        `${host}/about/mobile-420-fullpage.png`,
+        `${host}/index/desktop-1440-fullpage.png`,
+        `${host}/index/mobile-420-fullpage.png`,
       ]);
     });
 
@@ -198,9 +198,9 @@ describe('CLI', () => {
       expect(code).toBe(0);
       const host = hostDir(server.url('/'));
       expect(listFiles(output)).toEqual([
-        `${host}/about/tablet-768x1024.png`,
-        `${host}/contact/tablet-768x1024.png`,
-        `${host}/index/tablet-768x1024.png`,
+        `${host}/about/tablet-820-fullpage.png`,
+        `${host}/contact/tablet-820-fullpage.png`,
+        `${host}/index/tablet-820-fullpage.png`,
       ]);
     });
 
@@ -214,15 +214,26 @@ describe('CLI', () => {
           urls: [server.url('/contact')],
         })
       );
-      const { code } = await run(['capture', '-c', config]);
+      const { code, stderr } = await run(['capture', '-c', config]);
       expect(code).toBe(0);
+      // Progress shows, per preset, the CSS viewport, the scale and the physical size of the files.
+      for (const [viewport, width, height] of [
+        ['mobile', 420, 932],
+        ['tablet', 820, 1180],
+        ['desktop', 1440, 900],
+        ['wide', 1920, 1080],
+      ] as const) {
+        expect(stderr).toContain(
+          `(${viewport}) ${width}×${height} @2x → ${width * 2}×${height * 2} px [png, webp]`
+        );
+      }
       // Default viewports: all four presets, captured at 2×.
       const host = hostDir(server.url('/'));
       expect(listFiles(dir).filter((f) => f.endsWith('.png'))).toEqual([
-        `${host}/contact/desktop-1440x900@2x.png`,
-        `${host}/contact/mobile-420x932@2x.png`,
-        `${host}/contact/tablet-768x1024@2x.png`,
-        `${host}/contact/wide-1920x1080@2x.png`,
+        `${host}/contact/desktop-1440@2x-fullpage.png`,
+        `${host}/contact/mobile-420@2x-fullpage.png`,
+        `${host}/contact/tablet-820@2x-fullpage.png`,
+        `${host}/contact/wide-1920@2x-fullpage.png`,
       ]);
     });
 
@@ -249,6 +260,14 @@ describe('CLI', () => {
       ]);
       expect(code).toBe(0);
       expect(stderr).toContain('files: 9/9 written');
+      // CSS viewport, capture scale, output scale (the files were downscaled) and exported size.
+      for (const line of [
+        '(desktop) 1440×900 @3x (out 1x) → 1440×900 px [png, webp, avif]',
+        '(og) 1200×630 @2x (out 1x) → 1200×630 px [png, webp, avif]',
+        '(thumb) 400×300 @3x (out 1x) → 400×300 px [png, webp, avif]',
+      ]) {
+        expect(stderr).toContain(line);
+      }
       const index = `${hostDir(server.url('/'))}/index`;
       // --scale applies to presets and custom viewports without @SCALE; og keeps its own.
       expect(listFiles(dir)).toEqual([
@@ -283,7 +302,7 @@ describe('CLI', () => {
       [['--viewports', 'big=7680x4000@4'], 'viewport above the resource limits'],
       [['--webp-quality', '0'], 'quality out of range'],
       [['--existing', 'replace'], 'unknown existing-files policy'],
-      [['--concurrency', '0'], 'zero concurrency (API validation)'],
+      [['--concurrency', '0'], 'zero concurrency'],
       [['--concurrency', '99'], 'concurrency above the limit (API validation)'],
       [['--retries', '9'], 'too many retries (API validation)'],
     ])('exits 2 for invalid capture flags: %j (%s)', async (flags) => {
@@ -364,7 +383,7 @@ describe('CLI', () => {
       [['--strategy', 'bfs'], 'unknown strategy'],
       [['--scope', 'world'], 'unknown scope'],
       [['--max-pages', 'many'], 'non-numeric limit'],
-      [['--max-pages', '0'], 'zero pages (API validation)'],
+      [['--max-pages', '0'], 'zero pages'],
       [['--include', 'about'], 'relative path pattern (API validation)'],
     ])('exits 2 for invalid crawl flags: %j (%s)', async (flags) => {
       const { code } = await run(['crawl', 'https://example.com/', ...flags]);
@@ -393,10 +412,10 @@ describe('CLI', () => {
       const host = hostDir(server.url('/'));
       // Defaults: lossless PNG and WebP, presets at 2×.
       expect(listFiles(dir)).toEqual([
-        `${host}/about/mobile-420x932@2x.png`,
-        `${host}/about/mobile-420x932@2x.webp`,
-        `${host}/index/mobile-420x932@2x.png`,
-        `${host}/index/mobile-420x932@2x.webp`,
+        `${host}/about/mobile-420@2x-fullpage.png`,
+        `${host}/about/mobile-420@2x-fullpage.webp`,
+        `${host}/index/mobile-420@2x-fullpage.png`,
+        `${host}/index/mobile-420@2x-fullpage.webp`,
       ]);
     });
   });

@@ -1,6 +1,11 @@
 import { normalizeUrl } from '../crawler/url.js';
 import * as path from 'node:path';
-import { CONVERTED_DIR, DEFAULT_RUN_SETTINGS, DEFAULT_TARGET_SETTINGS } from './defaults.js';
+import {
+  CONVERTED_DIR,
+  DEFAULT_RUN_SETTINGS,
+  DEFAULT_TARGET_SETTINGS,
+  IMAGE_FORMATS,
+} from './defaults.js';
 import { type ConvertOptionsInput, RUN_SETTING_KEYS, TARGET_SETTING_KEYS } from './schema.js';
 import type {
   BrowserCaptureConfig,
@@ -118,10 +123,8 @@ export interface TargetSettingsLayers {
 }
 
 /**
- * Resolves the settings for one URL. Precedence, highest first:
+ * Merges the settings layers for one URL. Precedence, highest first:
  * explicit options > per-URL > domain > global config > internal defaults.
- * Viewports are resolved last and validated against the resolved limits.
- * @throws {ConfigError} for duplicate viewport names or viewports above the limits.
  */
 export function mergeTargetSettings(
   url: URL,
@@ -136,6 +139,11 @@ export function mergeTargetSettings(
   );
 }
 
+/**
+ * Resolves the settings for one URL ({@link mergeTargetSettings}); viewports are resolved last
+ * and validated against the resolved limits.
+ * @throws {ConfigError} for duplicate viewport names or viewports above the limits.
+ */
 export function resolveTargetSettings(
   url: URL,
   layers: TargetSettingsLayers = {}
@@ -186,6 +194,7 @@ export function resolveConvertSettings(
   const run = resolveRunSettings(config, explicit);
   return {
     formats: target.formats,
+    sourceFormats: explicit.sourceFormats ?? [...IMAGE_FORMATS],
     quality: target.quality,
     resize: { ...explicit.resize, upscale: explicit.resize?.upscale ?? false },
     recursive: explicit.recursive ?? false,

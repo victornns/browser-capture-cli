@@ -28,7 +28,7 @@ function preset(name: ViewportName, width: number, height: number): Readonly<Vie
 /** Responsive viewport presets (CSS sizes, captured at scale 2). */
 export const VIEWPORTS: Readonly<Record<ViewportName, Readonly<Viewport>>> = Object.freeze({
   mobile: preset('mobile', 420, 932),
-  tablet: preset('tablet', 768, 1024),
+  tablet: preset('tablet', 820, 1180),
   desktop: preset('desktop', 1440, 900),
   wide: preset('wide', 1920, 1080),
 });
@@ -74,7 +74,7 @@ export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreez
   deviceScaleFactor: undefined,
   outputScaleFactor: undefined,
   formats: ['png', 'webp'],
-  quality: { webp: 'lossless', avif: 80, jpeg: 90 },
+  quality: { webp: 'lossless', avif: 85, jpeg: 90 },
   fullPage: true,
   autoScroll: true,
   waitForFonts: true,
@@ -150,14 +150,13 @@ export const RUN_LIMITS = Object.freeze({
   retryBackoffFactor: 2,
 });
 
-/** Source extensions accepted by `convert`. */
-export const CONVERTIBLE_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.png',
-  '.webp',
-  '.avif',
-  '.jpg',
-  '.jpeg',
-]);
+/** Source extensions `convert` recognizes for each format (lowercase; matched case-insensitively). */
+export const SOURCE_EXTENSIONS: Readonly<Record<ImageFormat, readonly string[]>> = Object.freeze({
+  png: ['.png'],
+  webp: ['.webp'],
+  avif: ['.avif'],
+  jpeg: ['.jpg', '.jpeg'],
+});
 
 /** Default `convert` output directory, inside the run output directory. */
 export const CONVERTED_DIR = 'converted';
@@ -170,6 +169,9 @@ export const MANIFEST_DIR = '_manifests';
 
 /** AVIF chroma subsampling (full chroma resolution keeps text and UI edges sharp). */
 export const AVIF_CHROMA_SUBSAMPLING = '4:4:4';
+
+/** JPEG chroma subsampling (same reason as AVIF). */
+export const JPEG_CHROMA_SUBSAMPLING = '4:4:4';
 
 /**
  * Resource types the crawler aborts to speed up link discovery.

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import sharp from 'sharp';
-import { CONVERTIBLE_EXTENSIONS, DEFAULT_TARGET_SETTINGS } from '../config/defaults.js';
+import { DEFAULT_TARGET_SETTINGS, IMAGE_FORMATS, SOURCE_EXTENSIONS } from '../config/defaults.js';
 import { resolveConvertSettings } from '../config/resolve.js';
 import { parseConfig, parseConvertOptions } from '../config/schema.js';
-import type { ResolvedConvertSettings } from '../config/types.js';
+import type { ImageFormat, ResolvedConvertSettings } from '../config/types.js';
 import {
   type CaptureWarning,
   errorMessage,
@@ -14,13 +14,15 @@ import {
   toOperationError,
 } from '../errors.js';
 import {
-  checkExisting,
+  combinedFileError,
   exportImage,
   type FileResult,
   type PlannedFile,
+  planExistingFiles,
+  transformedSize,
 } from '../screenshot/export.js';
 import { convertFingerprint } from '../screenshot/fingerprint.js';
-import { OutputRegistry, type OutputPlan } from '../screenshot/naming.js';
+import { convertBaseName, OutputRegistry, type OutputPlan } from '../screenshot/naming.js';
 import { ensureOutputDirectory, resolveOutputPath } from '../security/output.js';
 import { buildConvertManifest, createRunId, writeManifest } from './manifest.js';
 import { runQueue } from './queue.js';
@@ -51,14 +53,34 @@ interface ConvertJob extends SourceImage {
 const MAX_PIXELS = DEFAULT_TARGET_SETTINGS.limits.maxPixels;
 
 const invalidImage = (message: string): OperationError => ({ code: 'INVALID_IMAGE', message });
-const isConvertible = (file: string) =>
-  CONVERTIBLE_EXTENSIONS.has(path.extname(file).toLowerCase());
+
+const FORMAT_LABELS: Readonly<Record<ImageFormat, string>> = {
+  png: 'PNG',
+  webp: 'WebP',
+  avif: 'AVIF',
+  jpeg: 'JPEG',
+};
+
+/** "PNG", "PNG or WebP", "PNG, WebP or AVIF": the accepted source formats, in canonical order. */
+function describeFormats(formats: readonly ImageFormat[]): string {
+  const labels = IMAGE_FORMATS.filter((format) => formats.includes(format)).map(
+    (format) => FORMAT_LABELS[format]
+  );
+  return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} or ${labels.at(-1)}` : labels[0]!;
+}
+
+/** Whether a file name has the extension of one of the selected source formats. */
+function sourceFilter(formats: readonly ImageFormat[]): (file: string) => boolean {
+  const extensions = new Set(formats.flatMap((format) => SOURCE_EXTENSIONS[format]));
+  return (file) => extensions.has(path.extname(file).toLowerCase());
+}
 
 /** Images below `root`, sorted by name; symbolic links are not followed. */
 async function scanDirectory(
   root: string,
   recursive: boolean,
-  skip: string
+  skip: string,
+  isConvertible: (file: string) => boolean
 ): Promise<SourceImage[]> {
   const found: SourceImage[] = [];
   const walk = async (directory: string, relative: string[]): Promise<void> => {
@@ -92,6 +114,8 @@ async function collectSources(
   const sources: SourceImage[] = [];
   const rejected: TargetRejection[] = [];
   const seen = new Set<string>();
+  const isConvertible = sourceFilter(settings.sourceFormats);
+  const accepted = describeFormats(settings.sourceFormats);
 
   for (const input of inputs) {
     const absolute = path.resolve(input);
@@ -100,10 +124,10 @@ async function collectSources(
       const info = await stat(absolute);
       let found: SourceImage[];
       if (info.isDirectory()) {
-        found = await scanDirectory(absolute, settings.recursive, outputDir);
+        found = await scanDirectory(absolute, settings.recursive, outputDir, isConvertible);
         if (found.length === 0) {
           reject(
-            'No PNG, WebP, AVIF or JPEG images found' +
+            `No ${accepted} images found` +
               (settings.recursive ? '' : ' (use recursive mode to search subdirectories)')
           );
           continue;
@@ -119,7 +143,7 @@ async function collectSources(
           },
         ];
       } else {
-        reject('Not a PNG, WebP, AVIF or JPEG image or a directory');
+        reject(`Not a ${accepted} image or a directory`);
         continue;
       }
       for (const source of found) {
@@ -168,17 +192,15 @@ async function convertImage(
       warnings,
     };
     if (error) return { ...base, ok: false, status: 'failed', error };
-    const failed = files.filter((f) => f.status === 'failed');
+    const failed = files.filter(
+      (f): f is Extract<ConvertFileResult, { status: 'failed' }> => f.status === 'failed'
+    );
     if (failed.length > 0) {
-      const errors = failed.map((f) => f.error);
       return {
         ...base,
         ok: false,
         status: failed.length < files.length ? 'partial' : 'failed',
-        error: {
-          code: errors.every((e) => e.code === errors[0]!.code) ? errors[0]!.code : 'EXPORT_FAILED',
-          message: failed.map((f) => `${f.format}: ${f.error.message}`).join('; '),
-        },
+        error: combinedFileError(failed),
       };
     }
     return {
@@ -238,21 +260,10 @@ async function convertImage(
   }
 
   // 2. Apply the existing-files policy.
-  const settled: ConvertFileResult[] = [];
-  const toWrite: PlannedFile[] = [];
-  const stale = new Set<PlannedFile>();
-  for (const file of planned) {
-    const { fingerprint: _fingerprint, ...fields } = file;
-    const state = await checkExisting(file, settings.existingFiles);
-    if (state.action === 'write') {
-      if (state.stale) stale.add(file);
-      toWrite.push(file);
-    } else if (state.action === 'skip') {
-      settled.push({ ...fields, status: 'skipped', reason: 'exists', bytes: state.bytes });
-    } else {
-      settled.push({ ...fields, status: 'failed', error: state.error });
-    }
-  }
+  const owner = { url: job.path, viewport: '' };
+  const existing = await planExistingFiles(planned, settings.existingFiles, owner);
+  const { toWrite } = existing;
+  const settled = existing.settled.map(stripCaptureFields);
   const ordered = (files: ConvertFileResult[]) =>
     settings.formats.map((format) => files.find((f) => f.format === format)!);
   if (toWrite.length === 0) return result(ordered(settled));
@@ -276,13 +287,12 @@ async function convertImage(
   const exported = await exportImage(
     { buffer: bytes, ...dimensions },
     {
-      url: job.path,
-      viewport: '',
+      ...owner,
       files: toWrite,
       quality: settings.quality,
       maxPixels: MAX_PIXELS,
       transform: { resize: settings.resize },
-      policy: (file) => (stale.has(file) ? 'overwrite' : settings.existingFiles),
+      policy: existing.commitPolicy,
       signal,
     }
   );
@@ -320,6 +330,7 @@ export async function convert(
   options: ConvertOptions = {}
 ): Promise<ConvertResult> {
   const startedAt = new Date();
+  const cwd = process.cwd();
   const config = options.config === undefined ? undefined : parseConfig(options.config);
   const { signal } = options;
   const { config: _config, signal: _signal, onProgress: _onProgress, ...picked } = options;
@@ -337,11 +348,30 @@ export async function convert(
     throw new InputError('No images to convert.');
   }
 
+  // Output names carry the final size (same computation as the encoder). An unreadable image
+  // keeps its plain name; it fails later with INVALID_IMAGE.
+  const outputName = async (source: SourceImage): Promise<string> => {
+    try {
+      const { width, height } = await sharp(source.path, {
+        limitInputPixels: MAX_PIXELS,
+      }).metadata();
+      if (!width || !height) return source.stem;
+      const size = transformedSize(width, height, { resize: settings.resize });
+      return convertBaseName(source.stem, size.width, size.height);
+    } catch {
+      return source.stem;
+    }
+  };
+
   const registry = new OutputRegistry();
-  const jobs: ConvertJob[] = sources.map((source) => ({
-    ...source,
-    plan: registry.planFile(source.directory, source.stem, settings.formats),
-  }));
+  const jobs: ConvertJob[] = [];
+  for (const source of sources) {
+    signal?.throwIfAborted();
+    jobs.push({
+      ...source,
+      plan: registry.planFile(source.directory, await outputName(source), settings.formats),
+    });
+  }
   const outcomes = new Array<ConvertImageResult | undefined>(jobs.length).fill(undefined);
   const runId = createRunId(startedAt);
   const runWarnings: RunWarning[] = [];
@@ -410,6 +440,8 @@ export async function convert(
           result,
           settings,
           labels: jobs.map((job) => job.label),
+          sources: jobs.map((job) => job.path),
+          cwd,
           finishedAt: new Date(),
           error,
         });

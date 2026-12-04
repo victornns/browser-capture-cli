@@ -1,10 +1,11 @@
-import { FORMAT_EXTENSIONS } from '../config/defaults.js';
+import { FORMAT_EXTENSIONS, VIEWPORT_NAMES, VIEWPORTS } from '../config/defaults.js';
 import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
 
 /**
  * Deterministic output layout:
  *
- *   <output>/<host>/<path>/<viewport>-<width>x<height>[@<dpr>x][-out<scale>x][-viewport][-dark].<ext>
+ *   <output>/<host>/<path>/<viewport>-<width>[@<dpr>x][-out<scale>x]-fullpage[-dark].<ext>
+ *   <output>/<host>/<path>/<viewport>-<width>x<height>[@<dpr>x][-out<scale>x]-viewport[-dark].<ext>
  *
  * - `<host>`: hostname, `http_` prefix for plain HTTP, `_<port>` for non-default ports.
  * - `<path>`: one directory per path segment; `index` for the root path.
@@ -14,8 +15,14 @@ import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
  *   That is never resolved silently: {@link OutputRegistry} detects when a file name is already
  *   taken in the run and gives it a numeric suffix (`-2`, `-3`, ...), reported as a
  *   `FILENAME_COLLISION` warning, so nothing is overwritten.
- * - The file name encodes viewport, CSS size, capture scale (when not 1), output scale (when
- *   downscaled), viewport-only mode and dark color scheme, so different captures never share a file.
+ * - The file name encodes viewport, CSS width, capture scale (when not 1), output scale (when
+ *   downscaled), capture mode and dark color scheme, so different captures never share a file.
+ * - The height is part of the name only when it is the height of the image: a viewport-only
+ *   capture (`-viewport`) is exactly `<width>x<height>` CSS pixels, while a full-page capture
+ *   (`-fullpage`) is as tall as the page, which is only known after capturing. (The viewport
+ *   height of a full-page capture is not in the name; it belongs to the preset and the manifest.)
+ *   Names depend on the request only, never on the result, so they are known before the browser
+ *   opens: the existing-files policy, collision handling and the manifest rely on that.
  *
  * Names are safe on macOS, Linux and Windows (no reserved characters or device names,
  * no trailing dots, case-insensitive uniqueness, bounded length).
@@ -104,20 +111,66 @@ export interface CaptureVariant {
   colorScheme: ColorScheme;
 }
 
+/** `@<n>x` is the capture scale (omitted at 1); `-out<n>x` the output scale when downscaled. */
+function scaleSuffix(capture: number, output: number): string {
+  return (capture === 1 ? '' : `@${capture}x`) + (output === capture ? '' : `-out${output}x`);
+}
+
 /**
- * `desktop-1440x900@2x`, `og-1200x630`, `desktop-1440x900@2x-out1x`, `mobile-420x932@2x-viewport`,
- * `wide-1920x1080@2x-dark`. `@<n>x` is the capture scale (omitted at 1); `-out<n>x` the output
- * scale when the capture was downscaled.
+ * Full page: `desktop-1440@2x-fullpage`, `wide-1920@2x-out1x-fullpage-dark`.
+ * Viewport only: `mobile-420x932@2x-viewport`, `og-1200x630-viewport`.
+ * The height is only in the name of viewport-only captures, where it is the image's (see above).
  */
 export function captureBaseName(variant: CaptureVariant): string {
-  const { viewport } = variant;
+  const { viewport, fullPage } = variant;
   const capture = viewport.deviceScaleFactor;
-  const output = viewport.outputScaleFactor ?? capture;
-  const scale =
-    (capture === 1 ? '' : `@${capture}x`) + (output === capture ? '' : `-out${output}x`);
-  const mode = variant.fullPage ? '' : '-viewport';
+  const scale = scaleSuffix(capture, viewport.outputScaleFactor ?? capture);
+  const size = fullPage ? `${viewport.width}` : `${viewport.width}x${viewport.height}`;
+  const mode = fullPage ? '-fullpage' : '-viewport';
   const scheme = variant.colorScheme === 'dark' ? '-dark' : '';
-  return `${viewport.name.toLowerCase()}-${viewport.width}x${viewport.height}${scale}${mode}${scheme}`;
+  return `${viewport.name.toLowerCase()}-${size}${scale}${mode}${scheme}`;
+}
+
+/**
+ * A preset capture name, optionally prefixed (`<prefix>-`); group 2 keeps its mode/scheme markers.
+ * The height is optional (full-page names have none) and `-fullpage` may be absent: names written
+ * before full-page captures were marked (`desktop-1440x900@2x`) are still recognized.
+ */
+const CAPTURE_NAME = new RegExp(
+  `^(?:(.+?)-)?(?:${VIEWPORT_NAMES.join('|')})-\\d+(?:x\\d+)?(?:@\\d+(?:\\.\\d+)?x)?` +
+    '(?:-out\\d+(?:\\.\\d+)?x)?((?:-fullpage|-viewport)?(?:-dark)?)$'
+);
+
+/** Preset that an image of `width` physical pixels belongs to: the smallest one that holds it. */
+export function viewportForWidth(width: number): Viewport {
+  const presets = Object.values(VIEWPORTS);
+  return (
+    presets.find((preset) => width <= preset.width * preset.deviceScaleFactor) ?? presets.at(-1)!
+  );
+}
+
+/**
+ * File name of a converted image, following the capture convention
+ * `<name>-<viewport>-<width>x<height>@2x`, e.g. `hero.png` (2880×1800) → `hero-desktop-1440x900@2x`.
+ * The viewport is the smallest preset whose physical width (CSS width × 2) holds the image,
+ * or the largest one for wider images. Width and height are CSS pixels at the preset scale: the
+ * height is known here, so (as in `-viewport` names) it is the height of the image, and there
+ * is no `-fullpage` marker.
+ * A source already named like a capture (`desktop-1440@2x-fullpage-dark`) is not prefixed again;
+ * its `-viewport` / `-dark` markers are kept, and `-fullpage` is dropped.
+ */
+export function convertBaseName(stem: string, width: number, height: number): string {
+  const { name, deviceScaleFactor } = viewportForWidth(width);
+  const match = CAPTURE_NAME.exec(stem);
+  const css = {
+    width: Math.max(1, Math.round(width / deviceScaleFactor)),
+    height: Math.max(1, Math.round(height / deviceScaleFactor)),
+  };
+  const capture =
+    `${name}-${css.width}x${css.height}` + scaleSuffix(deviceScaleFactor, deviceScaleFactor);
+  const base = match ? match[1] : stem;
+  const markers = match ? match[2]!.replace(/^-fullpage/, '') : '';
+  return `${base ? `${base}-` : ''}${capture}${markers}`;
 }
 
 export interface OutputPlan {

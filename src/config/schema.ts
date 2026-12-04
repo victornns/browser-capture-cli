@@ -205,6 +205,7 @@ const resizeSchema = z.strictObject({
 /** Options accepted by `convert()`: shared encoding and run settings, plus resize. */
 export const convertOptionsSchema = z.strictObject({
   formats: targetShape.formats,
+  sourceFormats: targetShape.formats,
   quality: targetShape.quality,
   resize: resizeSchema.optional(),
   recursive: z.boolean().optional(),

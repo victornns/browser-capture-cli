@@ -12,10 +12,10 @@ import { commitFile, ensureOutputDirectory } from '../security/output.js';
 import { redactText, redactUrl } from '../security/redact.js';
 import { VERSION } from '../version.js';
 import type { PreparedTarget } from './run.js';
-import type { CaptureResult, ConvertResult } from './types.js';
+import type { CaptureResult, ConvertFileResult, ConvertResult } from './types.js';
 
 /**
- * One JSON manifest per `capture()` run: `<output>/_manifests/<runId>.json`.
+ * One JSON manifest per `capture()` or `convert()` run: `<output>/_manifests/<runId>.json`.
  * Never overwrites (atomic exclusive commit). Contains effective, non-sensitive settings
  * and per-file results with paths relative to the output root (no absolute paths). URLs,
  * also inside error and warning messages, are redacted (credentials and sensitive query
@@ -32,7 +32,66 @@ export function createRunId(date: Date): string {
   return `${stamp}-${randomBytes(3).toString('hex')}`;
 }
 
-export { redactUrl };
+/**
+ * Redaction of free text: URLs inside it, the absolute output root (`<output>`) and any other
+ * absolute path given in `paths` as `[absolute, replacement]`.
+ */
+function redactor(outputDir: string, paths: ReadonlyArray<readonly [string, string]> = []) {
+  // Longest first, so a path inside another one is replaced as a whole.
+  const replacements = [[outputDir, '<output>'] as const, ...paths].sort(
+    (a, b) => b[0].length - a[0].length
+  );
+  const text = (message: string) => {
+    let result = redactText(message);
+    for (const [absolute, replacement] of replacements) {
+      result = result.split(absolute).join(replacement);
+    }
+    return result;
+  };
+  return {
+    text,
+    error: (e: OperationError) => ({ ...e, message: text(e.message) }),
+    warning: <W extends { message: string }>(w: W) => ({ ...w, message: text(w.message) }),
+  };
+}
+
+/** Fields shared by every manifest: tool, run identity, status, timing and the run error. */
+function runHeader(
+  input: { status: ManifestStatus; finishedAt: Date; error?: unknown },
+  result: { run: { id: string }; startedAt: string },
+  text: (message: string) => string
+) {
+  return {
+    tool: { name: 'browser-capture', version: VERSION },
+    runId: result.run.id,
+    status: input.status,
+    startedAt: result.startedAt,
+    finishedAt: input.finishedAt.toISOString(),
+    durationMs: input.finishedAt.getTime() - Date.parse(result.startedAt),
+    ...(input.error === undefined
+      ? {}
+      : {
+          error: {
+            name: input.error instanceof Error ? input.error.name : 'Error',
+            message: text(errorMessage(input.error)),
+          },
+        }),
+  };
+}
+
+/** A file entry (relative path only), shared by capture and convert manifests. */
+function fileEntry(file: ConvertFileResult, error: (e: OperationError) => OperationError) {
+  return {
+    format: file.format,
+    path: file.relativePath,
+    status: file.status,
+    replaced: file.status === 'success' ? file.replaced : false,
+    bytes: file.status === 'failed' ? null : file.bytes,
+    width: file.status === 'success' ? file.width : null,
+    height: file.status === 'success' ? file.height : null,
+    error: file.status === 'failed' ? error(file.error) : null,
+  };
+}
 
 function targetSettingsSummary(settings: ResolvedTargetSettings) {
   return {
@@ -97,26 +156,11 @@ export interface ManifestInput {
 
 export function buildManifest(input: ManifestInput) {
   const { result } = input;
-  const text = (message: string) => redactText(message, result.outputDir);
-  const error = (e: OperationError) => ({ ...e, message: text(e.message) });
-  const warning = <W extends { message: string }>(w: W) => ({ ...w, message: text(w.message) });
+  const { text, error, warning } = redactor(result.outputDir);
 
   return {
     schemaVersion: MANIFEST_SCHEMA_VERSION,
-    tool: { name: 'browser-capture', version: VERSION },
-    runId: result.run.id,
-    status: input.status,
-    startedAt: result.startedAt,
-    finishedAt: input.finishedAt.toISOString(),
-    durationMs: input.finishedAt.getTime() - Date.parse(result.startedAt),
-    ...(input.error === undefined
-      ? {}
-      : {
-          error: {
-            name: input.error instanceof Error ? input.error.name : 'Error',
-            message: text(errorMessage(input.error)),
-          },
-        }),
+    ...runHeader(input, result, text),
     settings: {
       run: runSettingsSummary(input.runSettings),
       targets: input.targets.map((target) => ({
@@ -177,16 +221,7 @@ export function buildManifest(input: ManifestInput) {
         height: shot.height ?? null,
         warnings: shot.warnings.map(warning),
         error: shot.ok ? null : error(shot.error),
-        files: shot.files.map((file) => ({
-          format: file.format,
-          path: file.relativePath,
-          status: file.status,
-          replaced: file.status === 'success' ? file.replaced : false,
-          bytes: file.status === 'failed' ? null : file.bytes,
-          width: file.status === 'success' ? file.width : null,
-          height: file.status === 'success' ? file.height : null,
-          error: file.status === 'failed' ? error(file.error) : null,
-        })),
+        files: shot.files.map((file) => fileEntry(file, error)),
       };
     }),
     warnings: result.run.warnings.map(warning),
@@ -202,42 +237,55 @@ export interface ConvertManifestInput {
   settings: ResolvedConvertSettings;
   /** Source path of each image as shown in the manifest (relative to its input, no absolute paths). */
   labels: string[];
+  /** Absolute path of each image, parallel to `labels`; replaced by its label in messages. */
+  sources: string[];
+  /** Working directory the inputs were resolved against. */
+  cwd: string;
   finishedAt: Date;
   error?: unknown;
 }
 
+/**
+ * How a path given by the user is shown in a manifest: relative to `cwd` when it is inside it,
+ * otherwise only its last segment. Never absolute, but still enough to tell the input apart.
+ */
+export function displayPath(absolute: string, cwd: string): string {
+  const relative = path.relative(cwd, absolute);
+  if (relative === '') return '.';
+  if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+    return relative.split(path.sep).join('/');
+  }
+  return path.basename(absolute) || absolute;
+}
+
 /** Manifest of a `convert()` run, written to the same `_manifests` directory. */
 export function buildConvertManifest(input: ConvertManifestInput) {
-  const { result, settings } = input;
-  const text = (message: string) => redactText(message, result.outputDir);
-  const error = (e: OperationError) => ({ ...e, message: text(e.message) });
+  const { result, settings, cwd } = input;
+  const inputs = result.rejected.map((rejection) => {
+    const absolute = path.resolve(cwd, rejection.input);
+    return { absolute, shown: displayPath(absolute, cwd) };
+  });
+  const { text, error, warning } = redactor(result.outputDir, [
+    ...inputs.map(({ absolute, shown }) => [absolute, shown] as const),
+    ...input.sources.map(
+      (source, i) => [source, input.labels[i] ?? path.basename(source)] as const
+    ),
+  ]);
 
   return {
     schemaVersion: MANIFEST_SCHEMA_VERSION,
     command: 'convert' as const,
-    tool: { name: 'browser-capture', version: VERSION },
-    runId: result.run.id,
-    status: input.status,
-    startedAt: result.startedAt,
-    finishedAt: input.finishedAt.toISOString(),
-    durationMs: input.finishedAt.getTime() - Date.parse(result.startedAt),
-    ...(input.error === undefined
-      ? {}
-      : {
-          error: {
-            name: input.error instanceof Error ? input.error.name : 'Error',
-            message: text(errorMessage(input.error)),
-          },
-        }),
+    ...runHeader(input, result, text),
     settings: {
       formats: settings.formats,
+      sourceFormats: settings.sourceFormats,
       quality: settings.quality,
       resize: settings.resize,
       recursive: settings.recursive,
       concurrency: settings.concurrency,
       existingFiles: settings.existingFiles,
     },
-    rejected: result.rejected.map((r) => ({ input: text(r.input), error: error(r.error) })),
+    rejected: result.rejected.map((r, i) => ({ input: inputs[i]!.shown, error: error(r.error) })),
     images: result.images.map((image, index) => ({
       index,
       source: input.labels[index] ?? null,
@@ -245,20 +293,11 @@ export function buildConvertManifest(input: ConvertManifestInput) {
       durationMs: image.durationMs,
       width: image.width ?? null,
       height: image.height ?? null,
-      warnings: image.warnings.map((w) => ({ ...w, message: text(w.message) })),
+      warnings: image.warnings.map(warning),
       error: image.error ? error(image.error) : null,
-      files: image.files.map((file) => ({
-        format: file.format,
-        path: file.relativePath,
-        status: file.status,
-        replaced: file.status === 'success' ? file.replaced : false,
-        bytes: file.status === 'failed' ? null : file.bytes,
-        width: file.status === 'success' ? file.width : null,
-        height: file.status === 'success' ? file.height : null,
-        error: file.status === 'failed' ? error(file.error) : null,
-      })),
+      files: image.files.map((file) => fileEntry(file, error)),
     })),
-    warnings: result.run.warnings.map((w) => ({ ...w, message: text(w.message) })),
+    warnings: result.run.warnings.map(warning),
     stats: result.stats,
   };
 }

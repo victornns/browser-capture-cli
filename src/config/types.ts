@@ -71,7 +71,7 @@ export interface QualitySettings {
    * `'lossless'` (default) keeps every pixel exactly; 1–100 selects lossy WebP.
    */
   webp?: WebpQuality;
-  /** 1–100. Default: `80` (chroma subsampling 4:4:4). */
+  /** 1–100. Default: `85` (chroma subsampling 4:4:4). */
   avif?: number;
   /** 1–100. Default: `90` (chroma subsampling 4:4:4). JPEG has no alpha: transparency is flattened onto white. */
   jpeg?: number;
@@ -315,7 +315,10 @@ export interface ResolvedTargetSettings extends Omit<MergedTargetSettings, 'view
 
 /** Settings of `convert()` after merging all layers. */
 export interface ResolvedConvertSettings {
+  /** Output formats. */
   formats: ImageFormat[];
+  /** Source formats to convert, recognized by file extension (default: all). */
+  sourceFormats: ImageFormat[];
   quality: Required<QualitySettings>;
   resize: ResizeSettings;
   recursive: boolean;

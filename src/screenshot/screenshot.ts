@@ -17,7 +17,14 @@ import {
 import type { NetworkGuard } from '../security/network.js';
 import { ensureOutputDirectory, resolveOutputPath } from '../security/output.js';
 import { outputScale } from '../config/viewports.js';
-import { checkExisting, exportImage, type FileResult, type PlannedFile } from './export.js';
+import {
+  combinedFileError,
+  exportImage,
+  type FileFailure,
+  type FileResult,
+  type PlannedFile,
+  planExistingFiles,
+} from './export.js';
 import { captureFingerprint } from './fingerprint.js';
 import { type CapturedImage, captureImage } from './image.js';
 import type { OutputPlan } from './naming.js';
@@ -105,11 +112,7 @@ export class CaptureInterruptedError extends Error {
   }
 }
 
-function combinedError(failures: FileResult[]): OperationError {
-  const errors = failures.flatMap((f) => (f.status === 'failed' ? [f.error] : []));
-  const code = errors.every((e) => e.code === errors[0]?.code) ? errors[0]!.code : 'EXPORT_FAILED';
-  return { code, message: errors.map((e, i) => `${failures[i]!.format}: ${e.message}`).join('; ') };
-}
+const isFailure = (file: FileResult): file is FileFailure => file.status === 'failed';
 
 /**
  * One capture attempt for a URL × viewport: checks existing files, captures once (PNG in
@@ -148,7 +151,6 @@ export async function takeScreenshot(
   });
 
   const planned: PlannedFile[] = [];
-  const settled: FileResult[] = []; // skipped or failed before capturing
   const failAll = (error: OperationError): ScreenshotOutcome => {
     const files = settings.formats.map((format): FileResult => ({
       url,
@@ -178,21 +180,12 @@ export async function takeScreenshot(
     return failAll(toOperationError(error, 'OUTPUT_PATH_REJECTED'));
   }
 
-  const toWrite: PlannedFile[] = [];
-  const stale = new Set<PlannedFile>(); // existing files produced with other settings
-  for (const file of planned) {
-    const { fingerprint: _fingerprint, ...fields } = file;
-    const common = { url, viewport: viewport.name, ...fields };
-    const state = await checkExisting(file, options.existingFiles);
-    if (state.action === 'write') {
-      if (state.stale) stale.add(file);
-      toWrite.push(file);
-    } else if (state.action === 'skip') {
-      settled.push({ ...common, status: 'skipped', reason: 'exists', bytes: state.bytes });
-    } else {
-      settled.push({ ...common, status: 'failed', error: state.error });
-    }
-  }
+  // Skipped or failed before capturing; stale files (other settings) are rewritten.
+  const { toWrite, settled, commitPolicy } = await planExistingFiles(
+    planned,
+    options.existingFiles,
+    { url, viewport: viewport.name }
+  );
 
   const ordered = (results: FileResult[]) =>
     settings.formats.map((format) => results.find((r) => r.format === format)!);
@@ -200,9 +193,9 @@ export async function takeScreenshot(
   // 2. Nothing to write: no navigation at all.
   if (toWrite.length === 0) {
     const files = ordered(settled);
-    const failures = files.filter((f) => f.status === 'failed');
+    const failures = files.filter(isFailure);
     if (failures.length > 0) {
-      return { ...base(files), ok: false, status: 'failed', error: combinedError(failures) };
+      return { ...base(files), ok: false, status: 'failed', error: combinedFileError(failures) };
     }
     return { ...base(files), ok: true, status: 'skipped', path: files[0]!.path };
   }
@@ -265,7 +258,7 @@ export async function takeScreenshot(
       outputScale(viewport) < viewport.deviceScaleFactor
         ? { scale: outputScale(viewport) / viewport.deviceScaleFactor }
         : undefined,
-    policy: (file) => (stale.has(file) ? 'overwrite' : options.existingFiles),
+    policy: commitPolicy,
     signal,
   });
   warnings.push(...exported.warnings);
@@ -275,7 +268,7 @@ export async function takeScreenshot(
 
   const files = ordered([...settled, ...exported.files]);
   const dimensions = { width: image.width, height: image.height };
-  const failures = files.filter((f) => f.status === 'failed');
+  const failures = files.filter(isFailure);
   const firstKept = files.find((f) => f.status !== 'failed');
 
   if (failures.length === 0) {
@@ -286,6 +279,6 @@ export async function takeScreenshot(
     ...dimensions,
     ok: false,
     status: firstKept ? 'partial' : 'failed',
-    error: combinedError(failures),
+    error: combinedFileError(failures),
   };
 }

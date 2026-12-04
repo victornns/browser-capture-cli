@@ -39,10 +39,6 @@ export class Frontier {
     return this.#seen.size;
   }
 
-  hasSeen(url: string): boolean {
-    return this.#seen.has(url);
-  }
-
   /** Marks a URL as considered so it is never queued (returns false if it already was). */
   markSeen(url: string): boolean {
     if (this.#seen.has(url)) return false;

@@ -87,12 +87,13 @@ added when the tool launches Chromium), so pages cannot open UDP sockets towards
 Image height and area (`limits.maxHeight`, `limits.maxPixels`), auto-scroll and readiness budgets, navigation
 timeouts, `maxJobs`, `maxRunDuration`, crawl bounds (pages, depth, duration, queue size, URL length, links per page)
 and sitemap/robots.txt size, count, depth and decompression limits keep memory and time bounded. Sitemaps are
-parsed without an XML parser (no entity expansion, no XXE).
+parsed without an XML parser (no entity expansion, no XXE). Sitemap tag scanning and robots.txt rule matching run
+in linear time, without regular-expression backtracking, so hostile files cannot stall the process.
 
 ### Sensitive data
 
-- Manifests contain no absolute paths, user agents, browser arguments, executable paths or headers. URLs
-  (including those quoted in error messages) have credentials removed and the values of sensitive query parameters
+- Manifests contain no absolute paths (also not in the inputs and error messages of `convert` runs), user
+  agents, browser arguments, executable paths or headers. URLs (including those quoted in error messages) have credentials removed and the values of sensitive query parameters
   (`token`, `secret`, `password`, `key`, `api_key`, `auth`, `signature`, `session`, `code`, `jwt`, …) replaced with
   `REDACTED`.
 - The CLI applies the same redaction to its progress output.

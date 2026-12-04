@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
-import { AVIF_CHROMA_SUBSAMPLING } from '../config/defaults.js';
+import { AVIF_CHROMA_SUBSAMPLING, JPEG_CHROMA_SUBSAMPLING } from '../config/defaults.js';
 import { outputScale } from '../config/viewports.js';
 import type {
   ImageFormat,
@@ -32,7 +32,7 @@ function qualityKey(format: ImageFormat, quality: Required<QualitySettings>) {
     : format === 'avif'
       ? { avif: quality.avif, chroma: AVIF_CHROMA_SUBSAMPLING }
       : format === 'jpeg'
-        ? { jpeg: quality.jpeg, chroma: AVIF_CHROMA_SUBSAMPLING }
+        ? { jpeg: quality.jpeg, chroma: JPEG_CHROMA_SUBSAMPLING }
         : null;
 }
 

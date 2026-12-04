@@ -84,7 +84,7 @@ describe('Chromium smoke test', () => {
     if (!result.ok) return;
     expect(path.relative(outputDir, result.path).split(path.sep).slice(1)).toEqual([
       'index',
-      'desktop-1440x900.png',
+      'desktop-1440-fullpage.png',
     ]);
     expect(server.hits).toContain('/');
     expect(pngSize(fs.readFileSync(result.path))).toEqual({

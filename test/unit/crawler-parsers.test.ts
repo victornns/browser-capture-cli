@@ -10,6 +10,30 @@ import type { FetchResponse } from '../../src/security/http.js';
 
 const u = (path: string) => new URL(path, 'https://example.com');
 
+/**
+ * Hostile-input tests assert a time limit, so they are built to be robust on slow machines:
+ *
+ * - The inputs are sized so that the regular-expression implementations these parsers replaced
+ *   need 4 to 12 seconds (measured on a fast laptop; slower hosts only take longer), while the
+ *   current ones need a few milliseconds. The limit sits far from both, so a loaded CI runner
+ *   cannot fail a correct implementation and a regression cannot pass.
+ * - The inputs are not larger than that: a regression must fail the test, not hang the run
+ *   (synchronous code cannot be interrupted by the test timeout).
+ * - A run over the limit is repeated once; a pause of the host (GC, a busy neighbour) does not
+ *   repeat, a regression is slow every time.
+ */
+const HOSTILE_INPUT_LIMIT_MS = 1000;
+
+function fastestRun(task: () => void): number {
+  let fastest = Infinity;
+  for (let attempt = 0; attempt < 2 && fastest >= HOSTILE_INPUT_LIMIT_MS; attempt++) {
+    const started = performance.now();
+    task();
+    fastest = Math.min(fastest, performance.now() - started);
+  }
+  return fastest;
+}
+
 describe('parseRobotsTxt', () => {
   const robots = `
 # comment
@@ -77,6 +101,28 @@ Sitemap: /relative-is-ignored.xml
     );
   });
 
+  it('matches wildcard parts in order, with $ anchoring the end', () => {
+    const rules = parseRobotsTxt('User-agent: *\nDisallow: /a*b*c$\nDisallow: /x*y\n', 't');
+    expect(rules.isAllowed(u('/a-b-c'))).toBe(false);
+    expect(rules.isAllowed(u('/abcbc'))).toBe(false);
+    expect(rules.isAllowed(u('/a-c-b'))).toBe(true);
+    expect(rules.isAllowed(u('/a-b-c-'))).toBe(true);
+    expect(rules.isAllowed(u('/x/1/y/2'))).toBe(false);
+    expect(rules.isAllowed(u('/y/x'))).toBe(true);
+  });
+
+  it('matches hostile wildcard rules without backtracking', () => {
+    // As a regular expression, this rule needs about 7 s here (each extra `*` multiplies it).
+    const rules = parseRobotsTxt(`User-agent: *\nDisallow: /${'a*'.repeat(10)}b\n`, 't');
+    const path = u(`/${'a'.repeat(40)}`);
+    let allowed: boolean | undefined;
+    expect(fastestRun(() => (allowed = rules.isAllowed(path)))).toBeLessThan(
+      HOSTILE_INPUT_LIMIT_MS
+    );
+    expect(allowed).toBe(true); // the rule needs a "b" that the path lacks
+    expect(rules.isAllowed(u(`/${'a'.repeat(40)}b`))).toBe(false);
+  });
+
   it('allows everything when there are no matching groups', () => {
     expect(parseRobotsTxt('User-agent: OtherBot\nDisallow: /\n', 't').isAllowed(u('/x'))).toBe(
       true
@@ -111,6 +157,23 @@ describe('parseSitemap', () => {
   it('does not expand XML entities from a DTD', () => {
     const xml = `<!DOCTYPE urlset [<!ENTITY x "https://evil.example/">]><urlset><url><loc>&x;page</loc></url></urlset>`;
     expect(parseSitemap(xml).locs).toEqual(['&x;page']);
+  });
+
+  it('parses documents with unclosed tags without quadratic cost', () => {
+    // The single regular expression used before was quadratic here: about 4 s for the first
+    // document and 12 s for the second (and hours at the 10 MB the fetcher allows).
+    const unclosed = `<urlset>${'<loc>'.repeat(40_000)}`;
+    const noEnd = `<urlset>${'<loc '.repeat(40_000)}`;
+    const mixed = `<urlset><loc>https://e.com/a</loc>${'<loc>'.repeat(1000)}`;
+    let locs: string[] = [];
+    expect(
+      fastestRun(() => {
+        expect(parseSitemap(unclosed).locs).toEqual([]);
+        expect(parseSitemap(noEnd).locs).toEqual([]);
+        locs = parseSitemap(mixed).locs;
+      })
+    ).toBeLessThan(HOSTILE_INPUT_LIMIT_MS);
+    expect(locs).toEqual(['https://e.com/a']);
   });
 
   it('stops at maxEntries', () => {

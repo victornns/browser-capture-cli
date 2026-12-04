@@ -61,12 +61,30 @@ export function isPrivateAddress(address: string): boolean {
   return false;
 }
 
+/** Resolves a hostname to all of its addresses. */
 export type HostLookup = (hostname: string) => Promise<string[]>;
 
-const systemLookup: HostLookup = async (hostname) => {
+/** The system resolver (as Chromium and Node.js connections use it), every address, verbatim. */
+export const systemLookup: HostLookup = async (hostname) => {
   const results = await dnsLookup(hostname, { all: true, verbatim: true });
   return results.map((r) => r.address);
 };
+
+/** `lookup(hostname)`, rejected after {@link DNS_LOOKUP_TIMEOUT}. */
+export async function lookupWithTimeout(lookup: HostLookup, hostname: string): Promise<string[]> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`DNS lookup timed out after ${DNS_LOOKUP_TIMEOUT}ms`)),
+      DNS_LOOKUP_TIMEOUT
+    );
+  });
+  try {
+    return await Promise.race([lookup(hostname), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface NetworkDecision {
   allowed: boolean;
@@ -85,18 +103,6 @@ function deny(reason: string): NetworkDecision {
   return { allowed: false, reason };
 }
 
-async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function checkHost(host: string, lookup: HostLookup): Promise<NetworkDecision> {
   if (host === 'localhost' || host.endsWith('.localhost')) {
     return deny(`"${host}" is a loopback host. ${OPT_IN_HINT}`);
@@ -109,7 +115,7 @@ async function checkHost(host: string, lookup: HostLookup): Promise<NetworkDecis
 
   let addresses: string[];
   try {
-    addresses = await withTimeout(lookup(host), DNS_LOOKUP_TIMEOUT);
+    addresses = await lookupWithTimeout(lookup, host);
   } catch (error) {
     // Fail closed: a host that cannot be verified is not contacted.
     const detail = error instanceof Error ? error.message : String(error);

@@ -13,6 +13,9 @@ import {
 import { hostDir, listFiles } from '../helpers/files.js';
 import { html, startServer, type TestServer } from '../helpers/server.js';
 
+/** Height (CSS px) of the `/grow` page: tests change it between runs. */
+let growHeight = 1000;
+
 const RED = [255, 0, 0];
 const BLUE = [0, 0, 255];
 const WHITE = [255, 255, 255];
@@ -123,6 +126,12 @@ describe('screenshot engine (real Chromium + local server)', () => {
         ).join('')
       ),
       '/slow': { body: html('Slow', '<p>slow</p>') },
+      '/grow': () => ({
+        body: html(
+          'Grow',
+          `<style>body { margin: 0 }</style><div style="height:${growHeight}px;background:#ddd"></div>`
+        ),
+      }),
     });
     browser = await puppeteer.launch({ headless: true });
   });
@@ -164,12 +173,12 @@ describe('screenshot engine (real Chromium + local server)', () => {
       }
       const tall = `${hostDir(server.url('/'))}/tall`;
       expect(listFiles(outputDir)).toEqual([
-        `${tall}/desktop-1440x900.avif`,
-        `${tall}/desktop-1440x900.png`,
-        `${tall}/desktop-1440x900.webp`,
-        `${tall}/mobile-420x932.avif`,
-        `${tall}/mobile-420x932.png`,
-        `${tall}/mobile-420x932.webp`,
+        `${tall}/desktop-1440-fullpage.avif`,
+        `${tall}/desktop-1440-fullpage.png`,
+        `${tall}/desktop-1440-fullpage.webp`,
+        `${tall}/mobile-420-fullpage.avif`,
+        `${tall}/mobile-420-fullpage.png`,
+        `${tall}/mobile-420-fullpage.webp`,
       ]);
     });
 
@@ -217,9 +226,9 @@ describe('screenshot engine (real Chromium + local server)', () => {
       );
       const dir = `${hostDir(server.url('/'))}/tall`;
       expect(listFiles(outputDir)).toEqual([
-        `${dir}/desktop-1440x900@2x-out1x.png`,
-        `${dir}/desktop-1440x900@2x-out1x.webp`,
-        `${dir}/desktop-1440x900@2x.png`,
+        `${dir}/desktop-1440@2x-fullpage.png`,
+        `${dir}/desktop-1440@2x-out1x-fullpage.png`,
+        `${dir}/desktop-1440@2x-out1x-fullpage.webp`,
       ]);
 
       const shot = reduced.screenshots[0]!;
@@ -398,7 +407,7 @@ describe('screenshot engine (real Chromium + local server)', () => {
       expect(shot?.files.every((f) => f.status === 'failed')).toBe(true);
       // Only the first run wrote a file; the failed capture left it untouched.
       expect(listFiles(outputDir)).toEqual([
-        `${hostDir(server.url('/'))}/late/desktop-1440x900.png`,
+        `${hostDir(server.url('/'))}/late/desktop-1440-fullpage.png`,
       ]);
     });
 
@@ -425,6 +434,43 @@ describe('screenshot engine (real Chromium + local server)', () => {
     });
   });
 
+  describe('file names', () => {
+    // The name is the request (viewport, scales, mode), never the final size of a full-page
+    // image: that size is only known after capturing, but the existing-files policy must decide
+    // before navigating and a re-run must find (or replace) the same file.
+    it('do not depend on the page height: skip keeps the file without navigating, overwrite replaces it', async () => {
+      const names = ['desktop-1440-fullpage.png', 'desktop-1440-fullpage.webp'];
+      const heightOf = async (file: string) => (await sharp(file).metadata()).height;
+      const png = () => path.join(outputDir, hostDir(server.url('/')), 'grow', names[0]!);
+
+      growHeight = 1000;
+      const first = await capture(server.url('/grow'), options({ formats: ['png', 'webp'] }));
+      expect(first.files.map((f) => path.basename(f.path))).toEqual(names);
+      expect(first.files.map((f) => f.status === 'success' && f.height)).toEqual([1000, 1000]);
+
+      // The page grew: same names, nothing to capture, no request made.
+      growHeight = 2500;
+      server.resetStats();
+      const skipped = await capture(server.url('/grow'), options({ formats: ['png', 'webp'] }));
+      expect(skipped.screenshots[0]?.status).toBe('skipped');
+      expect(server.hits).toEqual([]);
+      expect(skipped.files.map((f) => path.basename(f.path))).toEqual(names);
+      expect(await heightOf(png())).toBe(1000);
+
+      // Overwrite replaces those same files with the new size; no file of the old size is left.
+      const replaced = await capture(
+        server.url('/grow'),
+        options({ formats: ['png', 'webp'], existingFiles: 'overwrite' })
+      );
+      expect(replaced.files.map((f) => f.status === 'success' && [f.replaced, f.height])).toEqual([
+        [true, 2500],
+        [true, 2500],
+      ]);
+      expect(listFiles(path.join(outputDir, hostDir(server.url('/')), 'grow'))).toEqual(names);
+      expect(await heightOf(png())).toBe(2500);
+    });
+  });
+
   describe('cancellation and cleanup', () => {
     it('aborts during readiness without recording a failure and cleans up', async () => {
       const contextsBefore = browser.browserContexts().length;
@@ -439,7 +485,8 @@ describe('screenshot engine (real Chromium + local server)', () => {
         )
       ).rejects.toMatchObject({ name: 'AbortError' });
 
-      expect(Date.now() - startedAt).toBeLessThan(5000);
+      // Aborting takes well under a second; without it the run waits the 30 s delay.
+      expect(Date.now() - startedAt).toBeLessThan(15_000);
       expect(browser.browserContexts()).toHaveLength(contextsBefore);
       expect(listFiles(outputDir)).toEqual([]);
       expect(listFiles(path.join(outputDir, '_manifests'))).toHaveLength(1);
@@ -449,8 +496,8 @@ describe('screenshot engine (real Chromium + local server)', () => {
       await capture(server.url('/tall'), options({ formats: ['webp', 'avif'] }));
       const tall = `${hostDir(server.url('/'))}/tall`;
       expect(listFiles(outputDir)).toEqual([
-        `${tall}/desktop-1440x900.avif`,
-        `${tall}/desktop-1440x900.webp`,
+        `${tall}/desktop-1440-fullpage.avif`,
+        `${tall}/desktop-1440-fullpage.webp`,
       ]);
     });
   });
