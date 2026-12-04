@@ -1,12 +1,16 @@
 import sharp from 'sharp';
-import { AVIF_CHROMA_SUBSAMPLING, WEBP_LOSSLESS_EFFORT } from '../config/defaults.js';
+import {
+  AVIF_CHROMA_SUBSAMPLING,
+  FORMAT_MAX_DIMENSION,
+  WEBP_LOSSLESS_EFFORT,
+} from '../config/defaults.js';
 import type {
   ExistingFilesPolicy,
   ImageFormat,
   QualitySettings,
   ResizeSettings,
 } from '../config/types.js';
-import { type OperationError, toOperationError } from '../errors.js';
+import { type CaptureWarning, type OperationError, toOperationError } from '../errors.js';
 import { commitFile, existingFileSize } from '../security/output.js';
 import { embedPngXmp, fingerprintXmp, readFingerprint } from './fingerprint.js';
 import type { CapturedImage } from './image.js';
@@ -60,22 +64,48 @@ export interface PlannedFile {
 }
 
 /**
- * Changes applied while encoding. Without it, PNG data is written untouched (capture); with it
- * (`convert`), every format, PNG included, is encoded by Sharp.
+ * Changes applied while encoding. Without it, PNG data is written untouched (capture at its
+ * physical resolution); with it, every format, PNG included, is encoded by Sharp.
  */
 export interface ImageTransform {
+  /** Proportional resize to a bounding box (`convert`). */
   resize?: ResizeSettings;
+  /** Proportional downscale factor (`≤ 1`), e.g. `0.5` for a 2× capture exported at 1×. */
+  scale?: number;
+}
+
+/** Output size of `transform` applied to a `width` × `height` image (never enlarges unless asked). */
+export function transformedSize(
+  width: number,
+  height: number,
+  transform?: ImageTransform
+): { width: number; height: number } {
+  let factor = Math.min(transform?.scale ?? 1, 1);
+  const resize = transform?.resize;
+  if (resize?.width || resize?.height) {
+    factor = Math.min(
+      resize.width ? resize.width / width : Infinity,
+      resize.height ? resize.height / height : Infinity
+    );
+    if (!resize.upscale) factor = Math.min(factor, 1);
+  }
+  if (factor === 1) return { width, height };
+  return {
+    width: Math.max(1, Math.round(width * factor)),
+    height: Math.max(1, Math.round(height * factor)),
+  };
 }
 
 interface Encoded {
   data: Buffer;
-  /** Output dimensions; absent when the PNG was passed through unchanged. */
-  width?: number;
-  height?: number;
+  width: number;
+  height: number;
+  /** Size before cropping to the format's maximum dimension. */
+  truncatedFrom?: { width: number; height: number };
 }
 
 async function encode(
-  input: Buffer,
+  source: CapturedImage,
   format: ImageFormat,
   quality: Required<QualitySettings>,
   maxPixels: number,
@@ -83,18 +113,21 @@ async function encode(
   transform?: ImageTransform
 ): Promise<Encoded> {
   const xmp = fingerprint ? fingerprintXmp(fingerprint) : undefined;
-  if (format === 'png' && !transform) return { data: xmp ? embedPngXmp(input, xmp) : input };
-
-  let image = sharp(input, { limitInputPixels: maxPixels });
-  const resize = transform?.resize;
-  if (resize?.width || resize?.height) {
-    image = image.resize({
-      width: resize.width,
-      height: resize.height,
-      fit: 'inside',
-      withoutEnlargement: !resize.upscale,
-    });
+  const limit = FORMAT_MAX_DIMENSION[format];
+  const size = transformedSize(source.width, source.height, transform);
+  const fits = size.width <= limit && size.height <= limit;
+  if (format === 'png' && !transform && fits) {
+    return { data: xmp ? embedPngXmp(source.buffer, xmp) : source.buffer, ...size };
   }
+
+  let image = sharp(source.buffer, { limitInputPixels: maxPixels });
+  if (size.width !== source.width || size.height !== source.height) {
+    image = image.resize({ ...size, fit: 'fill', kernel: 'lanczos3' });
+  }
+  // Formats with a size limit keep the top-left part, reported as a warning by the caller.
+  const output = { width: Math.min(size.width, limit), height: Math.min(size.height, limit) };
+  if (!fits) image = image.extract({ left: 0, top: 0, ...output });
+
   if (format === 'png') {
     image = image.png({ compressionLevel: 9, adaptiveFiltering: true });
   } else if (format === 'webp') {
@@ -117,14 +150,15 @@ async function encode(
     data: xmp && format === 'png' ? embedPngXmp(data, xmp) : data,
     width: info.width,
     height: info.height,
+    ...(fits ? {} : { truncatedFrom: size }),
   };
 }
 
 /**
  * Encodes an image into a format. Without `transform`, no resizing happens: output
- * dimensions always equal the capture, and PNG keeps Chromium's image data untouched. With
+ * dimensions equal the input, and PNG keeps Chromium's image data untouched. With
  * `fingerprint`, an XMP packet with it is embedded in every format. Lossless PNG and WebP
- * keep every pixel.
+ * keep every pixel. Images beyond the format's maximum dimension keep their top-left part.
  */
 export async function encodeImage(
   input: Buffer,
@@ -134,7 +168,9 @@ export async function encodeImage(
   fingerprint?: string,
   transform?: ImageTransform
 ): Promise<Buffer> {
-  return (await encode(input, format, quality, maxPixels, fingerprint, transform)).data;
+  const { width, height } = await sharp(input, { limitInputPixels: maxPixels }).metadata();
+  const source = { buffer: input, width: width!, height: height! };
+  return (await encode(source, format, quality, maxPixels, fingerprint, transform)).data;
 }
 
 export type ExistingState =
@@ -171,7 +207,7 @@ export interface ExportOptions {
   files: PlannedFile[];
   quality: Required<QualitySettings>;
   maxPixels: number;
-  /** Resize and re-encode PNG (see {@link ImageTransform}). */
+  /** Resize/downscale and re-encode PNG (see {@link ImageTransform}). */
   transform?: ImageTransform;
   /** Commit policy per file (`overwrite` for stale files under `skip`). */
   policy: (file: PlannedFile) => ExistingFilesPolicy;
@@ -181,6 +217,8 @@ export interface ExportOptions {
 export interface ExportResult {
   /** One result per file that was processed, in order. */
   files: FileResult[];
+  /** `EXPORT_TRUNCATED` for files cropped to their format's maximum dimension. */
+  warnings: CaptureWarning[];
   /** Set when `signal` aborted: the remaining files were not processed. */
   aborted: boolean;
 }
@@ -195,29 +233,40 @@ export async function exportImage(
   options: ExportOptions
 ): Promise<ExportResult> {
   const files: FileResult[] = [];
+  const warnings: CaptureWarning[] = [];
 
   for (const file of options.files) {
-    if (options.signal?.aborted) return { files, aborted: true };
+    if (options.signal?.aborted) return { files, warnings, aborted: true };
     const { fingerprint: _fingerprint, ...planned } = file;
     const base: FileBase = { url: options.url, viewport: options.viewport, ...planned };
     const policy = options.policy(file);
     try {
-      const { data, width, height } = await encode(
-        image.buffer,
+      const { data, width, height, truncatedFrom } = await encode(
+        image,
         file.format,
         options.quality,
         options.maxPixels,
         file.fingerprint,
         options.transform
       );
-      if (options.signal?.aborted) return { files, aborted: true };
+      if (options.signal?.aborted) return { files, warnings, aborted: true };
       const outcome = await commitFile(file.path, data, policy);
+      if (outcome !== 'exists' && truncatedFrom) {
+        const limit = FORMAT_MAX_DIMENSION[file.format];
+        warnings.push({
+          code: 'EXPORT_TRUNCATED',
+          message:
+            `${file.format}: the image is ${truncatedFrom.width}×${truncatedFrom.height} px and ` +
+            `${file.format.toUpperCase()} encodes at most ${limit} px per side; kept the top-left ` +
+            `${width}×${height} px (use PNG or a lower outputScaleFactor for the whole page)`,
+        });
+      }
       if (outcome !== 'exists') {
         files.push({
           ...base,
           status: 'success',
-          width: width ?? image.width,
-          height: height ?? image.height,
+          width,
+          height,
           bytes: data.length,
           replaced: outcome === 'replaced',
         });
@@ -229,12 +278,12 @@ export async function exportImage(
         files.push({ ...base, status: 'failed', error: fileExistsError(file.relativePath) });
       }
     } catch (error) {
-      if (options.signal?.aborted) return { files, aborted: true };
+      if (options.signal?.aborted) return { files, warnings, aborted: true };
       files.push({ ...base, status: 'failed', error: toOperationError(error, 'EXPORT_FAILED') });
     }
   }
 
-  return { files, aborted: false };
+  return { files, warnings, aborted: false };
 }
 
 export function fileExistsError(relativePath: string): OperationError {

@@ -18,7 +18,12 @@ import { html, pngSize, startServer, type TestServer } from '../helpers/server.j
 
 const PRIVATE_NETWORK: CaptureOptions = { network: { allowPrivateNetwork: true } };
 /** Most tests capture one viewport without the extra delay to stay fast. */
-const LOCAL: CaptureOptions = { ...PRIVATE_NETWORK, viewports: ['desktop'], delay: 0 };
+const LOCAL: CaptureOptions = {
+  ...PRIVATE_NETWORK,
+  viewports: ['desktop'],
+  deviceScaleFactor: 1,
+  delay: 0,
+};
 
 describe('public API (real Chromium + local server)', () => {
   let server: TestServer;
@@ -49,7 +54,7 @@ describe('public API (real Chromium + local server)', () => {
   });
 
   describe('capture()', () => {
-    it('captures a single URL with the default viewports and formats (lossless PNG and WebP)', async () => {
+    it('captures a single URL with the defaults: four presets at 2×, lossless PNG and WebP', async () => {
       const result = await capture(server.url('/'), { ...PRIVATE_NETWORK, output: outputDir });
 
       expect(result.ok).toBe(true);
@@ -80,10 +85,10 @@ describe('public API (real Chromium + local server)', () => {
       expect(result.crawl).toBeUndefined();
 
       expect(result.screenshots.map((s) => [s.viewport, s.width, s.height])).toEqual([
-        ['mobile', 420, 1500],
-        ['tablet', 768, 1500],
-        ['desktop', 1440, 1500],
-        ['wide', 1920, 1500],
+        ['mobile', 840, 3000],
+        ['tablet', 1536, 3000],
+        ['desktop', 2880, 3000],
+        ['wide', 3840, 3000],
       ]);
 
       const shot = result.screenshots[2] as ScreenshotSuccess;
@@ -98,7 +103,7 @@ describe('public API (real Chromium + local server)', () => {
           path.resolve(outputDir),
           hostDir(server.url('/')),
           'index',
-          'desktop-1440x900.png'
+          'desktop-1440x900@2x.png'
         )
       );
       expect(shot.finalUrl).toBe(server.url('/'));
@@ -108,8 +113,8 @@ describe('public API (real Chromium + local server)', () => {
           status: 'success',
           format: 'png',
           path: shot.path,
-          width: 1440,
-          height: 1500,
+          width: 2880,
+          height: 3000,
         }),
         expect.objectContaining({
           status: 'success',
@@ -117,7 +122,7 @@ describe('public API (real Chromium + local server)', () => {
           path: shot.path.replace(/\.png$/, '.webp'),
         }),
       ]);
-      expect(pngSize(fs.readFileSync(shot.path))).toEqual({ width: 1440, height: 1500 });
+      expect(pngSize(fs.readFileSync(shot.path))).toEqual({ width: 2880, height: 3000 });
       // WebP is lossless: same pixels as the PNG capture.
       const png = await sharp(shot.path).ensureAlpha().raw().toBuffer();
       const webp = await sharp(shot.files[1]!.path).ensureAlpha().raw().toBuffer();
@@ -138,7 +143,7 @@ describe('public API (real Chromium + local server)', () => {
         // Per-URL settings override the global config (but not explicit options).
         {
           ...PRIVATE_NETWORK,
-          config: { viewports: ['desktop'], formats: ['png'], delay: 0 },
+          config: { viewports: ['desktop'], deviceScaleFactor: 1, formats: ['png'], delay: 0 },
           output: outputDir,
         }
       );

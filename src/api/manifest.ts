@@ -37,6 +37,8 @@ export { redactUrl };
 function targetSettingsSummary(settings: ResolvedTargetSettings) {
   return {
     viewports: settings.viewports.map(({ userAgent: _ua, ...viewport }) => viewport),
+    deviceScaleFactor: settings.deviceScaleFactor ?? null,
+    outputScaleFactor: settings.outputScaleFactor ?? null,
     formats: settings.formats,
     quality: settings.quality,
     fullPage: settings.fullPage,

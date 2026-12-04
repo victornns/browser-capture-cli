@@ -15,10 +15,10 @@ describe('viewport presets', () => {
     expect(
       Object.values(VIEWPORTS).map((v) => [v.name, v.width, v.height, v.deviceScaleFactor])
     ).toEqual([
-      ['mobile', 420, 932, 1],
-      ['tablet', 768, 1024, 1],
-      ['desktop', 1440, 900, 1],
-      ['wide', 1920, 1080, 1],
+      ['mobile', 420, 932, 2],
+      ['tablet', 768, 1024, 2],
+      ['desktop', 1440, 900, 2],
+      ['wide', 1920, 1080, 2],
     ]);
     expect(Object.keys(VIEWPORTS)).not.toContain('4k');
   });
@@ -31,12 +31,14 @@ describe('viewport presets', () => {
   });
 
   it('captures all four presets by default', () => {
-    expect(resolveTargetSettings(url).viewports).toEqual(Object.values(VIEWPORTS));
+    expect(resolveTargetSettings(url).viewports).toEqual(
+      Object.values(VIEWPORTS).map((v) => ({ ...v, outputScaleFactor: 2 }))
+    );
   });
 
   it('returns copies that do not share references with the presets', () => {
     const [mobile] = resolveViewports(['mobile'], limits);
-    expect(mobile).toEqual(VIEWPORTS.mobile);
+    expect(mobile).toEqual({ ...VIEWPORTS.mobile, outputScaleFactor: 2 });
     expect(mobile).not.toBe(VIEWPORTS.mobile);
   });
 
@@ -59,6 +61,7 @@ describe('custom viewports', () => {
       width: 1200,
       height: 630,
       deviceScaleFactor: 1,
+      outputScaleFactor: 1,
       emulation: 'responsive',
       isMobile: false,
       hasTouch: false,
@@ -130,6 +133,71 @@ describe('custom viewports', () => {
   });
 });
 
+describe('capture and output scale', () => {
+  const resolve = (explicit: Parameters<typeof resolveTargetSettings>[1]) =>
+    resolveTargetSettings(url, explicit).viewports;
+
+  it('applies the global deviceScaleFactor to presets and custom viewports without a scale', () => {
+    const viewports = resolve({
+      explicit: {
+        deviceScaleFactor: 1.5,
+        viewports: [
+          'desktop',
+          { name: 'og', width: 1200, height: 630 },
+          { name: 'own', width: 800, height: 600, deviceScaleFactor: 3 },
+          { name: 'iphone', device: 'iPhone 15 Pro' },
+        ],
+      },
+    });
+    expect(viewports.map((v) => [v.name, v.deviceScaleFactor, v.outputScaleFactor])).toEqual([
+      ['desktop', 1.5, 1.5],
+      ['og', 1.5, 1.5],
+      ['own', 3, 3],
+      ['iphone', 3, 3],
+    ]);
+  });
+
+  it('keeps the capture resolution by default and accepts a lower output scale', () => {
+    expect(resolve({}).map((v) => v.outputScaleFactor)).toEqual([2, 2, 2, 2]);
+    const [desktop] = resolve({ explicit: { viewports: ['desktop'], outputScaleFactor: 1 } });
+    expect(desktop).toMatchObject({ deviceScaleFactor: 2, outputScaleFactor: 1 });
+  });
+
+  it('follows the configuration precedence (explicit > URL > domain > global)', () => {
+    const config = {
+      deviceScaleFactor: 1,
+      outputScaleFactor: 1,
+      domains: { 'example.com': { deviceScaleFactor: 3 } },
+    };
+    expect(resolve({ config })[0]).toMatchObject({ deviceScaleFactor: 3, outputScaleFactor: 1 });
+    expect(
+      resolve({
+        config,
+        urlSettings: [{ outputScaleFactor: 2 }],
+        explicit: { deviceScaleFactor: 4 },
+      })[0]
+    ).toMatchObject({ deviceScaleFactor: 4, outputScaleFactor: 2 });
+  });
+
+  it('rejects upscaling and out-of-range scales', () => {
+    expect(() => resolve({ explicit: { outputScaleFactor: 3 } })).toThrow(
+      /upscaling is not supported/
+    );
+    expect(() =>
+      resolve({
+        explicit: { viewports: [{ name: 'og', width: 1200, height: 630 }], outputScaleFactor: 2 },
+      })
+    ).toThrow(ConfigError);
+    for (const bad of [
+      { deviceScaleFactor: 0.25 },
+      { deviceScaleFactor: 5 },
+      { outputScaleFactor: 0.1 },
+    ]) {
+      expect(() => parseConfig(bad)).toThrow(ConfigError);
+    }
+  });
+});
+
 describe('device emulation', () => {
   it('uses the Puppeteer device descriptor', () => {
     const [iphone] = resolveViewports([{ name: 'iphone', device: 'iPhone 15 Pro' }], limits);
@@ -139,6 +207,7 @@ describe('device emulation', () => {
       width: descriptor.viewport.width,
       height: descriptor.viewport.height,
       deviceScaleFactor: descriptor.viewport.deviceScaleFactor,
+      outputScaleFactor: descriptor.viewport.deviceScaleFactor,
       emulation: 'device',
       isMobile: true,
       hasTouch: true,
@@ -156,14 +225,17 @@ describe('device emulation', () => {
 
 describe('maxCssHeight', () => {
   it('is bounded by maxHeight in physical pixels', () => {
-    expect(maxCssHeight(VIEWPORTS.desktop, limits)).toBe(16_383);
-    expect(maxCssHeight({ ...VIEWPORTS.desktop, deviceScaleFactor: 2 }, limits)).toBe(8191);
+    // 2880 × 32768 = 94.4 M physical pixels: within maxPixels (100 M).
+    expect(maxCssHeight(VIEWPORTS.desktop, limits)).toBe(16_384);
+    expect(maxCssHeight({ ...VIEWPORTS.desktop, deviceScaleFactor: 1 }, limits)).toBe(32_768);
   });
 
   it('is bounded by maxPixels for wide viewports', () => {
     expect(
       maxCssHeight(VIEWPORTS.wide, { ...limits, maxHeight: 65_535, maxPixels: 19_200_000 })
-    ).toBe(10_000);
+    ).toBe(2_500);
+    // Default limits: 3840 px wide at scale 2 → 26041 physical rows.
+    expect(maxCssHeight(VIEWPORTS.wide, limits)).toBe(13_020);
   });
 });
 
@@ -199,8 +271,8 @@ describe('capture options resolution', () => {
       animations: 'allow',
       colorScheme: 'light',
       limits: {
-        maxHeight: 16_383,
-        maxPixels: 50_000_000,
+        maxHeight: 32_768,
+        maxPixels: 100_000_000,
         scrollTimeout: 15_000,
         readyTimeout: 10_000,
       },

@@ -79,16 +79,42 @@ Browser Capture works without a configuration file or additional CLI flags.
 
 All four viewport presets are enabled by default.
 
-| Preset | Width | Height |
-| --- | ---: | ---: |
-| `mobile` | 420 px | 932 px |
-| `tablet` | 768 px | 1024 px |
-| `desktop` | 1440 px | 900 px |
-| `wide` | 1920 px | 1080 px |
+| Preset | CSS width | CSS height | Image width (2×) |
+| --- | ---: | ---: | ---: |
+| `mobile` | 420 px | 932 px | 840 px |
+| `tablet` | 768 px | 1024 px | 1536 px |
+| `desktop` | 1440 px | 900 px | 2880 px |
+| `wide` | 1920 px | 1080 px | 3840 px |
 
-Presets use a device scale factor of `1` and simulate responsive screen dimensions rather than specific physical devices.
+Presets simulate responsive screen dimensions rather than specific physical devices. They are captured at a **device scale factor of 2**, like a Chrome window on a HiDPI/Retina screen, so text and edges stay sharp: the CSS layout is unchanged and the image has two physical pixels per CSS pixel.
 
 For full-page screenshots, the final image height depends on the rendered page content.
+
+### Capture scale and output scale
+
+- `deviceScaleFactor` (`--scale`) is the **capture scale**: the device pixel ratio Chromium renders at. It applies to the presets and to custom viewports without their own `@SCALE`; device viewports keep their descriptor's value. Default: presets `2`, custom viewports `1`.
+- `outputScaleFactor` (`--output-scale`) is the **output scale**: pixels per CSS pixel in the exported files. By default it equals the capture scale, so the captured resolution is kept. A lower value downscales the capture proportionally with Sharp's Lanczos3 kernel (supersampling). It can never exceed the capture scale: upscaling is rejected as a configuration error.
+
+```bash
+# Default: render at 2x, export 2880 px wide desktop images
+npm run cli -- capture https://example.com
+
+# Render at 1x (smaller, faster files; softer on HiDPI screens)
+npm run cli -- capture https://example.com --scale 1
+
+# Render at 2x and export 1x files (supersampling)
+npm run cli -- capture https://example.com --scale 2 --output-scale 1
+```
+
+Comparison on a text-heavy page and a real site (`desktop`, PNG + lossless WebP, macOS, median of 3 runs including navigation and readiness):
+
+| Configuration | Image size | PNG | WebP | Time | Sharpness on 2× screens | Sharpness on 1× screens |
+| --- | --- | ---: | ---: | ---: | --- | --- |
+| `--scale 1` | 1440 × 2966 | 1479 KB | 974 KB | 6.5 s | soft (upscaled by the viewer) | sharp |
+| `--scale 2` (default) | 2880 × 5932 | 4032 KB | 2820 KB | 13.5 s | **sharp, same as a Chrome extension on a Retina screen** | sharp |
+| `--scale 2 --output-scale 1` | 1440 × 2966 | 1619 KB | 1172 KB | 9.2 s | soft | sharp, slightly smoother antialiasing |
+
+On 2× screens, DPR 2 roughly doubles edge sharpness (text gradient energy 2012 vs 1172, soft-edge pixels 29% vs 62%). On 1× screens the three options are practically equivalent; supersampling smooths edges slightly rather than adding detail. Use `--scale 1` for the smallest and fastest captures, and keep the default for visual fidelity.
 
 ### Image formats
 
@@ -104,6 +130,13 @@ The default formats of `capture` and `convert` are `png` and `webp`, both lossle
 
 Each page is captured once per viewport. Additional image formats are generated from the original capture without navigating to the page again.
 
+#### Capture limits and format limits
+
+- **Capture limits** protect memory: `limits.maxHeight` (physical pixels, default 32,768) and `limits.maxPixels` (default 100 million). Taller pages are cut at the limit with a `PAGE_TRUNCATED` warning. Chromium cannot capture more than about 16,383 physical pixels in one screenshot, so taller full pages are captured in tiles and stitched losslessly.
+- **Format limits** apply to each exported file: WebP and AVIF encode at most 16,383 px per side, JPEG 65,535 px, and PNG has no practical limit. A file beyond its format's limit keeps its top part, with an `EXPORT_TRUNCATED` warning that names the format; the other formats (PNG in particular) keep the whole page. A lower `--output-scale` keeps long pages within the WebP limit.
+
+Nothing is truncated silently: every truncation is reported in the CLI output, in the result's `warnings` and in the manifest, where each file records its own dimensions.
+
 ### Capture and execution
 
 | Setting | Default |
@@ -115,14 +148,15 @@ Each page is captured once per viewport. Additional image formats are generated 
 | Capture delay | 500 ms |
 | Animations | Preserved |
 | Color scheme | Light |
-| Device scale factor | 1 |
+| Device scale factor (presets) | 2 |
+| Output scale | Same as the capture scale |
 | Concurrent capture jobs | 2 |
 | Additional retry attempts | 1 |
 | Initial retry delay | 1000 ms |
 | Maximum capture jobs | 1000 |
 | Maximum execution time | 60 minutes |
-| Maximum image height | 16,383 px |
-| Maximum image pixels | 50 million |
+| Maximum captured height | 32,768 physical px (16,384 CSS px at 2×) |
+| Maximum captured pixels | 100 million |
 | Existing files | `skip` |
 | Browser session | Isolated per job |
 | Private network access | Blocked |
@@ -220,7 +254,7 @@ Presets and custom viewports can be combined:
 npm run cli -- capture https://example.com --viewports mobile,desktop,og=1200x630@2
 ```
 
-The `@2` suffix sets the device scale factor to `2`.
+The `@2` suffix sets the device scale factor of that viewport to `2`. Without it, custom viewports use `--scale` (default `1`).
 
 #### Select image formats
 
@@ -362,14 +396,14 @@ The `convert` command processes existing PNG, WebP, AVIF, and JPEG (`.jpg`/`.jpe
 
 ```bash
 # Files, several files, or directories (add -r to search subdirectories)
-npm run cli -- convert output/example.com/index/desktop-1440x900.png
+npm run cli -- convert output/example.com/index/desktop-1440x900@2x.png
 npm run cli -- convert a.png b.webp
 npm run cli -- convert output --recursive
 ```
 
 By default each image is exported as **lossless PNG and lossless WebP** to `output/converted/`, with its original dimensions. Source files are never modified or replaced.
 
-- Directory inputs keep their structure below the output directory (`output/example.com/about/mobile-420x932.png` → `output/converted/example.com/about/mobile-420x932.webp`); file inputs are written directly in it. The output directory is skipped while scanning, and symbolic links are not followed.
+- Directory inputs keep their structure below the output directory (`output/example.com/about/mobile-420x932@2x.png` → `output/converted/example.com/about/mobile-420x932@2x.webp`); file inputs are written directly in it. The output directory is skipped while scanning, and symbolic links are not followed.
 - `--output <dir>` sets the exact output directory. Without it, the directory is `<output>/converted`, where `<output>` comes from the configuration file (default `output`).
 - Formats and quality use the same options as `capture`: `--formats`, `--webp-quality lossless|1-100`, `--avif-quality`, `--jpeg-quality`.
 - Optional proportional resize with `--width` and/or `--height` (with both, the image fits inside the box). Images are never enlarged unless `--upscale` is set. Without measures, dimensions are preserved.
@@ -388,7 +422,7 @@ npm run cli -- convert output -r -f webp,avif --webp-quality 85 --avif-quality 6
 npm run cli -- convert output -r -f jpg,webp --jpeg-quality 85 --webp-quality 80
 
 # A single file
-npm run cli -- convert output/example.com/index/desktop-1440x900.png
+npm run cli -- convert output/example.com/index/desktop-1440x900@2x.png
 ```
 
 Programmatic API:
@@ -429,6 +463,8 @@ Only enable private network access for trusted targets.
 | `-c, --config <file>` | Load a configuration file |
 | `-o, --output <directory>` | Set the output directory |
 | `-v, --viewports <list>` | Select presets or custom viewports |
+| `--scale <number>` | Capture scale (device pixel ratio), 0.5–4 (default: presets 2, custom 1) |
+| `--output-scale <number>` | Output pixels per CSS pixel, at most the capture scale (Lanczos3 downscale) |
 | `-f, --formats <list>` | Select image formats |
 | `--webp-quality <lossless\|number>` | Use lossless WebP (default) or lossy quality 1–100 |
 | `--avif-quality <number>` | Set AVIF compression quality |
@@ -537,6 +573,8 @@ Configuration can define shared defaults, domain-specific settings, and individu
   "output": "output",
   "viewports": ["mobile", "desktop"],
   "formats": ["png", "webp"],
+  "deviceScaleFactor": 2,
+  "outputScaleFactor": 2,
   "quality": {
     "webp": "lossless",
     "avif": 80
@@ -545,6 +583,7 @@ Configuration can define shared defaults, domain-specific settings, and individu
   "domains": {
     "docs.example.com": {
       "viewports": ["desktop"],
+      "deviceScaleFactor": 1,
       "crawl": true
     }
   },
@@ -667,13 +706,13 @@ For example:
 output/
 ├── example.com/
 │   ├── index/
-│   │   ├── mobile-420x932.png
-│   │   ├── tablet-768x1024.png
-│   │   ├── desktop-1440x900.png
-│   │   └── wide-1920x1080.png
+│   │   ├── mobile-420x932@2x.png
+│   │   ├── tablet-768x1024@2x.png
+│   │   ├── desktop-1440x900@2x.png
+│   │   └── wide-1920x1080@2x.png
 │   └── about/
-│       ├── mobile-420x932.png
-│       └── desktop-1440x900.png
+│       ├── mobile-420x932@2x.png
+│       └── desktop-1440x900@2x.png
 └── _manifests/
     └── <runId>.json
 ```
@@ -681,33 +720,38 @@ output/
 When multiple formats are requested:
 
 ```text
-desktop-1440x900.png
-desktop-1440x900.webp
-desktop-1440x900.avif
+desktop-1440x900@2x.png
+desktop-1440x900@2x.webp
+desktop-1440x900@2x.avif
 ```
 
 File names follow this convention:
 
 ```text
-<viewport>-<width>x<height>[@<dpr>x][-viewport][-dark].<format>
+<viewport>-<width>x<height>[@<capture scale>x][-out<output scale>x][-viewport][-dark].<extension>
 ```
+
+- `@<n>x` is the capture scale (omitted at `1`).
+- `-out<n>x` is the output scale, present only when the capture was downscaled.
 
 Examples:
 
 ```text
-mobile-420x932.png
-desktop-1440x900.webp
-wide-1920x1080.avif
-custom-1280x800@2x.png
-desktop-1440x900-viewport.png
-desktop-1440x900-dark.png
+mobile-420x932@2x.png             presets, default 2x capture
+desktop-1440x900@2x.webp
+desktop-1440x900.png              --scale 1
+desktop-1440x900@2x-out1x.png     --scale 2 --output-scale 1 (1440 px wide)
+custom-1280x800.png               custom viewport (scale 1)
+og-1200x630@2x.png                og=1200x630@2
+desktop-1440x900@2x-viewport.png
+desktop-1440x900@2x-dark.png
 ```
 
-The dimensions in file names represent the configured viewport, not necessarily the final dimensions of a full-page screenshot.
+The dimensions in file names are the configured CSS viewport, not necessarily the final pixel dimensions of a full-page screenshot. The manifest records both scales per screenshot (`viewport.deviceScaleFactor`, `viewport.outputScaleFactor`), the captured size (`width`, `height`) and the size of every exported file.
 
 Directories follow the route hierarchy with no hash suffixes (`https://example.com/sobre` → `output/example.com/sobre/`). Path segments are lowercased and sanitized, and the query string and trailing slash are ignored.
 
-Different URLs can map to the same directory (for example `/sobre`, `/sobre/`, `/Sobre` and `/sobre?page=2`). Collisions are never resolved by overwriting: within a run, the second and later captures get a numeric file name suffix (`desktop-1440x900-2.png`, `-3`, …) and a `FILENAME_COLLISION` warning. The `url` of each file in the manifest identifies its source.
+Different URLs can map to the same directory (for example `/sobre`, `/sobre/`, `/Sobre` and `/sobre?page=2`). Collisions are never resolved by overwriting: within a run, the second and later captures get a numeric file name suffix (`desktop-1440x900@2x-2.png`, `-3`, …) and a `FILENAME_COLLISION` warning. The `url` of each file in the manifest identifies its source.
 
 ### Execution manifests
 

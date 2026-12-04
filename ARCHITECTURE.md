@@ -54,8 +54,8 @@ capture(targets, options)
 symlinks) become jobs with a planned output via `OutputRegistry.planFile()` (structure mirrored for directories,
 numeric suffix + `FILENAME_COLLISION` on clashes). Per job: read source → fingerprint = SHA-256 of
 (source content, format, quality, resize) → `checkExisting` (same policy code as capture) → one Sharp decode →
-`exportImage` with an `ImageTransform` (proportional `fit: 'inside'` resize, `withoutEnlargement` unless
-`upscale`; PNG re-encoded losslessly by Sharp). A target that is the same inode as its source is rejected. Same
+`exportImage` with an `ImageTransform` (`transformedSize()` computes the proportional box fit, never enlarging
+unless `upscale`; Sharp resizes to that exact size with Lanczos3; PNG re-encoded losslessly). A target that is the same inode as its source is rejected. Same
 queue, atomic commit, path safety and manifest (`command: 'convert'`) as `capture()`; output defaults to
 `<output>/converted`.
 
@@ -73,9 +73,11 @@ takeScreenshot(url, viewport, plan)
     assertHtmlDocument  2xx (else HTTP_ERROR with status) and HTML content type
     waitUntilReady   network idle (soft) → hide CSS → waitForSelector (hard) → autoScroll
                      → removeSelectors → fonts → images → layout stability → delay
-    captureImage     ONE PNG buffer: viewport, or full page clipped to limits (no viewport resize)
+    captureImage     ONE PNG buffer: viewport, or full page clipped to the capture limits (no viewport resize);
+                     pages taller than 16383 physical px are captured in tiles and stitched losslessly
   page closed
-  exportImage        per missing format: png = buffer + XMP iTXt chunk, webp (lossless by default, `exact`) / avif = sharp(buffer).withXmp()
+  exportImage        per missing format (Lanczos3 downscale when outputScaleFactor < deviceScaleFactor; files beyond
+                     the format's max dimension are cropped with EXPORT_TRUNCATED): png = buffer + XMP iTXt chunk, webp (lossless by default, `exact`) / avif = sharp(buffer).withXmp()
                      → atomic commit (stale files under skip are replaced); stops between files on abort
 ```
 

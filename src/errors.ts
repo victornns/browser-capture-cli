@@ -25,6 +25,7 @@ export type CaptureWarningCode =
   | 'LAYOUT_UNSTABLE'
   | 'AUTOSCROLL_LIMIT'
   | 'PAGE_TRUNCATED'
+  | 'EXPORT_TRUNCATED'
   | 'FILENAME_COLLISION';
 
 export interface CaptureWarning {

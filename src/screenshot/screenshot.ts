@@ -16,6 +16,7 @@ import {
 } from '../errors.js';
 import type { NetworkGuard } from '../security/network.js';
 import { ensureOutputDirectory, resolveOutputPath } from '../security/output.js';
+import { outputScale } from '../config/viewports.js';
 import { checkExisting, exportImage, type FileResult, type PlannedFile } from './export.js';
 import { captureFingerprint } from './fingerprint.js';
 import { type CapturedImage, captureImage } from './image.js';
@@ -259,9 +260,15 @@ export async function takeScreenshot(
     files: toWrite,
     quality: settings.quality,
     maxPixels: settings.limits.maxPixels,
+    // Supersampling: downscale the capture to the output scale (Lanczos3).
+    transform:
+      outputScale(viewport) < viewport.deviceScaleFactor
+        ? { scale: outputScale(viewport) / viewport.deviceScaleFactor }
+        : undefined,
     policy: (file) => (stale.has(file) ? 'overwrite' : options.existingFiles),
     signal,
   });
+  warnings.push(...exported.warnings);
   if (exported.aborted) {
     throw new CaptureInterruptedError([...settled, ...exported.files], attempts, signal?.reason);
   }

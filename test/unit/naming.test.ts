@@ -104,6 +104,18 @@ describe('captureBaseName', () => {
       )
     ).toBe('x-800x600@1.5x');
     expect(captureBaseName(variant({ fullPage: false }))).toBe('desktop-1440x900-viewport');
+    const retina = { name: 'desktop', width: 1440, height: 900, deviceScaleFactor: 2 };
+    expect(captureBaseName(variant({ viewport: retina }))).toBe('desktop-1440x900@2x');
+    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 2 } }))).toBe(
+      'desktop-1440x900@2x'
+    );
+    // Capture scale and output scale are both encoded when the capture was downscaled.
+    expect(
+      captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 1 }, fullPage: false }))
+    ).toBe('desktop-1440x900@2x-out1x-viewport');
+    expect(captureBaseName(variant({ viewport: { ...retina, outputScaleFactor: 1.5 } }))).toBe(
+      'desktop-1440x900@2x-out1.5x'
+    );
     expect(captureBaseName(variant({ colorScheme: 'dark' }))).toBe('desktop-1440x900-dark');
   });
 });

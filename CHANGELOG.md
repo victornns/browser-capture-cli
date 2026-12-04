@@ -16,7 +16,12 @@ First public release of Browser Capture, published on npm as `browser-capture` w
 - **CLI** `browser-capture` with `capture` and `crawl` commands, configuration files (`.json`, `.js`, `.mjs`,
   `.cjs`, `.ts`, `.mts`), URL list files and documented exit codes (`0`, `1`, `2`, `130`).
 - **Configuration** validated with Zod, with precedence explicit options > per-URL > domain > global > defaults.
-- **Screenshots**: viewport presets (`mobile` 420×932, `tablet` 768×1024, `desktop` 1440×900, `wide` 1920×1080),
+- **Screenshots**: viewport presets (`mobile` 420×932, `tablet` 768×1024, `desktop` 1440×900, `wide` 1920×1080)
+  captured at device scale factor 2; global `deviceScaleFactor` (`--scale`) and `outputScaleFactor`
+  (`--output-scale`, Lanczos3 supersampling, never upscaling) encoded in file names (`@2x`, `-out1x`),
+  fingerprints and manifests; full pages beyond one Chromium capture are captured in tiles and stitched; capture
+  limits (`limits.maxHeight` 32768, `limits.maxPixels` 100 M) separate from per-format export limits, with
+  `PAGE_TRUNCATED` / `EXPORT_TRUNCATED` warnings;
   custom viewports with pixel density and Puppeteer device emulation; full-page or viewport captures; one capture
   per URL × viewport exported as PNG and WebP (both lossless by default, via Sharp), lossy WebP (`quality.webp`) and/or AVIF
   (quality 80, 4:4:4) or JPEG (opt-in, quality 90, 4:4:4, `.jpg`).

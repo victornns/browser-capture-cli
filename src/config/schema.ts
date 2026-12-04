@@ -106,6 +106,16 @@ const limitsSchema = z.strictObject({
 
 const targetShape = {
   viewports: viewportsSchema.optional(),
+  deviceScaleFactor: z
+    .number()
+    .min(VIEWPORT_BOUNDS.minScale)
+    .max(VIEWPORT_BOUNDS.maxScale)
+    .optional(),
+  outputScaleFactor: z
+    .number()
+    .min(VIEWPORT_BOUNDS.minOutputScale)
+    .max(VIEWPORT_BOUNDS.maxScale)
+    .optional(),
   formats: formatsSchema.optional(),
   quality: z
     .strictObject({

@@ -38,6 +38,7 @@ describe('screenshot engine (real Chromium + local server)', () => {
   const options = (overrides: CaptureOptions = {}): CaptureOptions => ({
     network: { allowPrivateNetwork: true },
     viewports: ['desktop'],
+    deviceScaleFactor: 1,
     formats: ['png'],
     delay: 0,
     browser,
@@ -113,6 +114,14 @@ describe('screenshot engine (real Chromium + local server)', () => {
          <div id="box"></div>`
       ),
       '/huge': html('Huge', '<div style="height:17000px;background:#eee"></div>'),
+      '/bands': html(
+        'Bands',
+        Array.from(
+          { length: 90 },
+          (_, i) =>
+            `<div style="height:100px;background:rgb(${i % 251},${(i * 7) % 253},${(i * 13) % 255})"></div>`
+        ).join('')
+      ),
       '/slow': { body: html('Slow', '<p>slow</p>') },
     });
     browser = await puppeteer.launch({ headless: true });
@@ -164,30 +173,85 @@ describe('screenshot engine (real Chromium + local server)', () => {
       ]);
     });
 
-    it('reports a partial result when some formats cannot be exported', async () => {
+    it('captures pages taller than one Chromium capture in tiles, without truncating PNG', async () => {
+      // 9000 CSS px at scale 2 = 18000 physical rows: two tiles (Chromium corrupts single
+      // captures taller than ~16383 px). WebP keeps its first 16383 rows, with a warning.
       const result = await capture(
-        server.url('/huge'),
+        server.url('/bands'),
         options({
-          viewports: [{ name: 'narrow', width: 200, height: 400 }],
-          formats: ['png', 'webp', 'avif'],
-          limits: { maxHeight: 20_000 },
+          viewports: [{ name: 'narrow', width: 300, height: 400 }],
+          deviceScaleFactor: 2,
+          formats: ['png', 'webp'],
           autoScroll: false,
         })
       );
-
-      const shot = result.screenshots[0];
-      expect(result.ok).toBe(false);
-      expect(shot?.ok).toBe(false);
-      expect(shot?.status).toBe('partial');
-      expect(shot?.ok === false && shot.error.code).toBe('EXPORT_FAILED');
-      expect([shot?.width, shot?.height]).toEqual([200, 17_000]);
-      expect(shot?.files.map((f) => [f.format, f.status])).toEqual([
-        ['png', 'success'],
-        ['webp', 'failed'],
-        ['avif', 'failed'],
+      const shot = result.screenshots[0]!;
+      expect(shot.ok).toBe(true);
+      expect([shot.width, shot.height]).toEqual([600, 18_000]);
+      expect(
+        shot.files.map((f) => f.status === 'success' && [f.format, f.width, f.height])
+      ).toEqual([
+        ['png', 600, 18_000],
+        ['webp', 600, 16_383],
       ]);
-      expect(result.stats).toMatchObject({ partial: 1, filesWritten: 1, filesFailed: 2 });
-      expect(listFiles(outputDir)).toEqual([`${hostDir(server.url('/'))}/huge/narrow-200x400.png`]);
+      expect(shot.warnings.map((w) => w.code)).toEqual(['EXPORT_TRUNCATED']);
+
+      // Every band, on both sides of the tile seam, has its own colour.
+      const png = shot.files[0]!.path;
+      expect((await sharp(png).metadata()).channels).toBe(3); // same layout as a single capture
+      const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+      const wrong: number[] = [];
+      for (let band = 0; band < 90; band++) {
+        const o = ((band * 100 + 50) * 2 * info.width + 10) * 3;
+        const [r, g, b] = [data[o], data[o + 1], data[o + 2]];
+        if (r !== band % 251 || g !== (band * 7) % 253 || b !== (band * 13) % 255) wrong.push(band);
+      }
+      expect(wrong).toEqual([]);
+    });
+
+    it('supersamples: captures at the device scale and exports at the output scale', async () => {
+      const native = await capture(server.url('/tall'), options({ deviceScaleFactor: 2 }));
+      const reduced = await capture(
+        server.url('/tall'),
+        options({ deviceScaleFactor: 2, outputScaleFactor: 1, formats: ['png', 'webp'] })
+      );
+      const dir = `${hostDir(server.url('/'))}/tall`;
+      expect(listFiles(outputDir)).toEqual([
+        `${dir}/desktop-1440x900@2x-out1x.png`,
+        `${dir}/desktop-1440x900@2x-out1x.webp`,
+        `${dir}/desktop-1440x900@2x.png`,
+      ]);
+
+      const shot = reduced.screenshots[0]!;
+      expect([shot.width, shot.height]).toEqual([2880, 6000]); // capture
+      expect(shot.files.map((f) => f.status === 'success' && [f.width, f.height])).toEqual([
+        [1440, 3000],
+        [1440, 3000],
+      ]);
+      // Lanczos3 reduction of the 2× capture; lossless WebP has the same pixels.
+      const expected = await sharp(native.screenshots[0]!.files[0]!.path)
+        .resize({ width: 1440, height: 3000, fit: 'fill', kernel: 'lanczos3' })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      for (const file of shot.files) {
+        expect((await sharp(file.path).removeAlpha().raw().toBuffer()).equals(expected)).toBe(true);
+      }
+
+      const manifest = JSON.parse(fs.readFileSync(reduced.manifestPath!, 'utf8'));
+      expect(manifest.settings.targets[0]).toMatchObject({
+        deviceScaleFactor: 2,
+        outputScaleFactor: 1,
+      });
+      expect(manifest.screenshots[0]).toMatchObject({
+        viewport: { deviceScaleFactor: 2, outputScaleFactor: 1 },
+        width: 2880,
+        height: 6000,
+        files: [
+          { format: 'png', width: 1440, height: 3000 },
+          { format: 'webp', width: 1440, height: 3000 },
+        ],
+      });
     });
   });
 

@@ -1,13 +1,24 @@
 import { KnownDevices } from 'puppeteer';
 import { ConfigError } from '../errors.js';
-import { VIEWPORTS } from './defaults.js';
+import { CAPTURE_TILE_MAX_HEIGHT, VIEWPORTS } from './defaults.js';
 import type { CaptureLimits, Viewport, ViewportInput } from './types.js';
 
-/** Largest image width WebP/AVIF can encode, in physical pixels. */
-export const MAX_PHYSICAL_WIDTH = 16_383;
+/** Widest capture, in physical pixels (also within every export format's limit). */
+export const MAX_PHYSICAL_WIDTH = CAPTURE_TILE_MAX_HEIGHT;
 
-function toViewport(input: ViewportInput): Viewport {
-  if (typeof input === 'string') return { ...VIEWPORTS[input] };
+export interface ScaleSettings {
+  /** Global capture scale (presets and custom viewports without their own). */
+  deviceScaleFactor?: number;
+  /** Global output scale. */
+  outputScaleFactor?: number;
+}
+
+function toViewport(input: ViewportInput, scale: ScaleSettings): Viewport {
+  if (typeof input === 'string') {
+    const preset = { ...VIEWPORTS[input] };
+    if (scale.deviceScaleFactor !== undefined) preset.deviceScaleFactor = scale.deviceScaleFactor;
+    return preset;
+  }
 
   if ('device' in input) {
     const descriptor = KnownDevices[input.device as keyof typeof KnownDevices];
@@ -30,7 +41,7 @@ function toViewport(input: ViewportInput): Viewport {
     name: input.name,
     width: input.width,
     height: input.height,
-    deviceScaleFactor: input.deviceScaleFactor ?? 1,
+    deviceScaleFactor: input.deviceScaleFactor ?? scale.deviceScaleFactor ?? 1,
     emulation: 'responsive',
     isMobile: false,
     hasTouch: false,
@@ -49,18 +60,34 @@ export function maxCssHeight(viewport: Viewport, limits: Required<CaptureLimits>
   return Math.max(1, Math.floor(maxPhysicalHeight / viewport.deviceScaleFactor));
 }
 
+/** Pixels per CSS pixel of the exported files. */
+export function outputScale(viewport: Pick<Viewport, 'deviceScaleFactor' | 'outputScaleFactor'>) {
+  return viewport.outputScaleFactor ?? viewport.deviceScaleFactor;
+}
+
 /**
- * Resolves presets, custom and device viewports and enforces name and resource limits.
+ * Resolves presets, custom and device viewports, applies the global capture and output scales
+ * and enforces name and resource limits. The output scale never exceeds the capture scale
+ * (no upscaling).
  * @throws {ConfigError}
  */
 export function resolveViewports(
   inputs: ViewportInput[],
-  limits: Required<CaptureLimits>
+  limits: Required<CaptureLimits>,
+  scale: ScaleSettings = {}
 ): Viewport[] {
   const seen = new Set<string>();
 
   return inputs.map((input) => {
-    const viewport = toViewport(input);
+    const viewport = toViewport(input, scale);
+    viewport.outputScaleFactor = scale.outputScaleFactor ?? viewport.deviceScaleFactor;
+    if (viewport.outputScaleFactor > viewport.deviceScaleFactor) {
+      throw new ConfigError(
+        `outputScaleFactor ${viewport.outputScaleFactor} exceeds the capture scale ` +
+          `${viewport.deviceScaleFactor} of viewport "${viewport.name}"; upscaling is not supported ` +
+          '(raise deviceScaleFactor or lower outputScaleFactor)'
+      );
+    }
     const key = viewport.name.toLowerCase();
     if (seen.has(key)) throw new ConfigError(`Duplicate viewport name "${viewport.name}"`);
     seen.add(key);

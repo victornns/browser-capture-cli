@@ -59,6 +59,8 @@ interface CommonOptions {
 interface CaptureCliOptions extends CommonOptions {
   output?: string;
   viewports?: ViewportInput[];
+  scale?: number;
+  outputScale?: number;
   formats?: ImageFormat[];
   webpQuality?: WebpQuality;
   avifQuality?: number;
@@ -162,6 +164,14 @@ function parseQuality(value: string): number {
   return quality;
 }
 
+/** A positive decimal such as `2` or `1.5` (bounds are validated by the API). */
+function parseScale(value: string): number {
+  if (!/^\d+(?:\.\d+)?$/.test(value) || Number(value) <= 0) {
+    throw new InvalidArgumentError('Expected a positive number, e.g. 2 or 1.5.');
+  }
+  return Number(value);
+}
+
 function parsePositiveInt(value: string): number {
   if (!/^\d+$/.test(value) || Number(value) < 1) {
     throw new InvalidArgumentError('Expected a positive integer.');
@@ -228,6 +238,8 @@ async function runCapture(urls: string[], options: CaptureCliOptions, io: CliIO)
     config,
     output: options.output,
     viewports: options.viewports,
+    deviceScaleFactor: options.scale,
+    outputScaleFactor: options.outputScale,
     formats: options.formats,
     quality: qualityFromFlags(options),
     fullPage: options.fullPage,
@@ -379,6 +391,18 @@ function createProgram(io: CliIO, setExitCode: (code: number) => void): Command 
         `comma-separated presets (${VIEWPORT_NAMES.join(', ')}) and/or custom ` +
           'name=WIDTHxHEIGHT[@SCALE] (default: all presets)',
         parseViewports
+      )
+      .option(
+        '--scale <n>',
+        'capture scale (device pixel ratio) for presets and custom viewports without @SCALE, ' +
+          '0.5-4 (default: presets 2, custom 1)',
+        parseScale
+      )
+      .option(
+        '--output-scale <n>',
+        'output pixels per CSS pixel, at most the capture scale; lower values downscale ' +
+          'with Lanczos3 (supersampling), e.g. --scale 2 --output-scale 1 (default: capture scale)',
+        parseScale
       )
       .option(
         '-f, --formats <list>',

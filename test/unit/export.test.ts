@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { encodeImage, exportImage } from '../../src/screenshot/export.js';
+import { encodeImage, exportImage, transformedSize } from '../../src/screenshot/export.js';
 import { embedPngXmp, fingerprintXmp, readFingerprint } from '../../src/screenshot/fingerprint.js';
 import { type CapturedImage, readPngSize } from '../../src/screenshot/image.js';
 import { symlinkOrSkip } from '../helpers/files.js';
@@ -112,6 +112,27 @@ describe('encodeImage', () => {
   });
 });
 
+describe('transformedSize', () => {
+  it('scales proportionally, fits boxes and never enlarges unless asked', () => {
+    expect(transformedSize(2880, 5932)).toEqual({ width: 2880, height: 5932 });
+    expect(transformedSize(2880, 5933, { scale: 0.5 })).toEqual({ width: 1440, height: 2967 });
+    expect(transformedSize(2880, 5932, { scale: 2 })).toEqual({ width: 2880, height: 5932 });
+    expect(transformedSize(200, 100, { resize: { width: 50 } })).toEqual({ width: 50, height: 25 });
+    expect(transformedSize(200, 100, { resize: { width: 100, height: 100 } })).toEqual({
+      width: 100,
+      height: 50,
+    });
+    expect(transformedSize(200, 100, { resize: { width: 400 } })).toEqual({
+      width: 200,
+      height: 100,
+    });
+    expect(transformedSize(200, 100, { resize: { width: 400, upscale: true } })).toEqual({
+      width: 400,
+      height: 200,
+    });
+  });
+});
+
 describe('exportImage', () => {
   let dir: string;
 
@@ -166,10 +187,12 @@ describe('exportImage', () => {
   });
 
   it('reports conversion failures per format and keeps the other files', async () => {
-    // WebP and AVIF cannot encode images taller than ~16383 px; PNG can.
-    const tall = await pngImage(100, 17_000);
-    const { files } = await exportImage(tall, options(['png', 'webp', 'avif']));
-
+    // Decoding for WebP/AVIF is bounded by maxPixels; the PNG capture is written as is.
+    const image = await pngImage(1000, 2000);
+    const { files } = await exportImage(image, {
+      ...options(['png', 'webp', 'avif']),
+      maxPixels: 1_000_000,
+    });
     expect(files.map((f) => [f.format, f.status])).toEqual([
       ['png', 'success'],
       ['webp', 'failed'],
@@ -180,11 +203,44 @@ describe('exportImage', () => {
     expect(fs.readdirSync(dir)).toEqual(['index-desktop.png']);
   });
 
+  it('crops files beyond their format limit with a warning; PNG keeps everything', async () => {
+    // WebP and AVIF encode at most 16383 px per side; PNG has no such limit.
+    const tall = await pngImage(100, 17_000);
+    const { files, warnings } = await exportImage(tall, options(['png', 'webp', 'avif']));
+    expect(files.map((f) => f.status === 'success' && [f.format, f.width, f.height])).toEqual([
+      ['png', 100, 17_000],
+      ['webp', 100, 16_383],
+      ['avif', 100, 16_383],
+    ]);
+    expect(warnings.map((w) => w.code)).toEqual(['EXPORT_TRUNCATED', 'EXPORT_TRUNCATED']);
+    expect(warnings[0]!.message).toMatch(/webp: the image is 100×17000 px .* 16383 px/);
+    const webp = await sharp(path.join(dir, 'index-desktop.webp')).metadata();
+    expect([webp.width, webp.height]).toEqual([100, 16_383]);
+  });
+
+  it('downscales proportionally with Lanczos3, never enlarging', async () => {
+    const image = await pngImage(400, 301);
+    const { files } = await exportImage(image, {
+      ...options(['png', 'webp']),
+      transform: { scale: 0.5 },
+    });
+    expect(files.map((f) => f.status === 'success' && [f.width, f.height])).toEqual([
+      [200, 151],
+      [200, 151],
+    ]);
+    const expected = await sharp(image.buffer)
+      .resize({ width: 200, height: 151, fit: 'fill', kernel: 'lanczos3' })
+      .raw()
+      .toBuffer();
+    const actual = await sharp(path.join(dir, 'index-desktop.webp')).removeAlpha().raw().toBuffer();
+    expect(actual.equals(expected)).toBe(true);
+  });
+
   it('stops when aborted and reports the files committed before', async () => {
     const image = await pngImage(100, 100);
     expect(
       await exportImage(image, { ...options(['png', 'webp']), signal: AbortSignal.abort() })
-    ).toEqual({ files: [], aborted: true });
+    ).toEqual({ files: [], warnings: [], aborted: true });
     expect(fs.readdirSync(dir)).toEqual([]);
 
     const controller = new AbortController();

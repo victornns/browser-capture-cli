@@ -4,7 +4,7 @@ import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
 /**
  * Deterministic output layout:
  *
- *   <output>/<host>/<path>/<viewport>-<width>x<height>[@<dpr>x][-viewport][-dark].<format>
+ *   <output>/<host>/<path>/<viewport>-<width>x<height>[@<dpr>x][-out<scale>x][-viewport][-dark].<ext>
  *
  * - `<host>`: hostname, `http_` prefix for plain HTTP, `_<port>` for non-default ports.
  * - `<path>`: one directory per path segment; `index` for the root path.
@@ -14,8 +14,8 @@ import type { ColorScheme, ImageFormat, Viewport } from '../config/types.js';
  *   That is never resolved silently: {@link OutputRegistry} detects when a file name is already
  *   taken in the run and gives it a numeric suffix (`-2`, `-3`, ...), reported as a
  *   `FILENAME_COLLISION` warning, so nothing is overwritten.
- * - The file name encodes viewport, CSS size, pixel density (when not 1), viewport-only mode
- *   and dark color scheme, so different captures never share a file.
+ * - The file name encodes viewport, CSS size, capture scale (when not 1), output scale (when
+ *   downscaled), viewport-only mode and dark color scheme, so different captures never share a file.
  *
  * Names are safe on macOS, Linux and Windows (no reserved characters or device names,
  * no trailing dots, case-insensitive uniqueness, bounded length).
@@ -99,15 +99,22 @@ export function pageDirectory(url: URL): string[] {
 }
 
 export interface CaptureVariant {
-  viewport: Pick<Viewport, 'name' | 'width' | 'height' | 'deviceScaleFactor'>;
+  viewport: Pick<Viewport, 'name' | 'width' | 'height' | 'deviceScaleFactor' | 'outputScaleFactor'>;
   fullPage: boolean;
   colorScheme: ColorScheme;
 }
 
-/** `desktop-1440x900`, `retina-800x600@2x`, `mobile-420x932-viewport`, `wide-1920x1080-dark`. */
+/**
+ * `desktop-1440x900@2x`, `og-1200x630`, `desktop-1440x900@2x-out1x`, `mobile-420x932@2x-viewport`,
+ * `wide-1920x1080@2x-dark`. `@<n>x` is the capture scale (omitted at 1); `-out<n>x` the output
+ * scale when the capture was downscaled.
+ */
 export function captureBaseName(variant: CaptureVariant): string {
   const { viewport } = variant;
-  const scale = viewport.deviceScaleFactor === 1 ? '' : `@${viewport.deviceScaleFactor}x`;
+  const capture = viewport.deviceScaleFactor;
+  const output = viewport.outputScaleFactor ?? capture;
+  const scale =
+    (capture === 1 ? '' : `@${capture}x`) + (output === capture ? '' : `-out${output}x`);
   const mode = variant.fullPage ? '' : '-viewport';
   const scheme = variant.colorScheme === 'dark' ? '-dark' : '';
   return `${viewport.name.toLowerCase()}-${viewport.width}x${viewport.height}${scale}${mode}${scheme}`;

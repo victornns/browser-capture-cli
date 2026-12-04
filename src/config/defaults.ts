@@ -10,19 +10,22 @@ import type {
  * Internal defaults (lowest precedence). All values live here.
  */
 
+/** Capture scale of the presets (sharp text and edges on HiDPI screens). */
+export const PRESET_DEVICE_SCALE_FACTOR = 2;
+
 function preset(name: ViewportName, width: number, height: number): Readonly<Viewport> {
   return Object.freeze({
     name,
     width,
     height,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: PRESET_DEVICE_SCALE_FACTOR,
     emulation: 'responsive',
     isMobile: false,
     hasTouch: false,
   });
 }
 
-/** Responsive viewport presets. */
+/** Responsive viewport presets (CSS sizes, captured at scale 2). */
 export const VIEWPORTS: Readonly<Record<ViewportName, Readonly<Viewport>>> = Object.freeze({
   mobile: preset('mobile', 420, 932),
   tablet: preset('tablet', 768, 1024),
@@ -49,10 +52,27 @@ export const VIEWPORT_BOUNDS = Object.freeze({
   minScale: 0.5,
   maxScale: 4,
   maxViewports: 16,
+  minOutputScale: 0.25,
+});
+
+/**
+ * Tallest image (physical pixels) captured in one Chromium screenshot. Taller captures come back
+ * corrupted, so full pages beyond it are captured in tiles and stitched.
+ */
+export const CAPTURE_TILE_MAX_HEIGHT = 16_383;
+
+/** Largest image width/height each format can encode (applied to exported files). */
+export const FORMAT_MAX_DIMENSION: Readonly<Record<ImageFormat, number>> = Object.freeze({
+  png: 2_147_483_647,
+  webp: 16_383,
+  avif: 16_383,
+  jpeg: 65_535,
 });
 
 export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreeze({
   viewports: [...VIEWPORT_NAMES],
+  deviceScaleFactor: undefined,
+  outputScaleFactor: undefined,
   formats: ['png', 'webp'],
   quality: { webp: 'lossless', avif: 80, jpeg: 90 },
   fullPage: true,
@@ -66,8 +86,8 @@ export const DEFAULT_TARGET_SETTINGS: Readonly<MergedTargetSettings> = deepFreez
   animations: 'allow',
   colorScheme: 'light',
   limits: {
-    maxHeight: 16_383,
-    maxPixels: 50_000_000,
+    maxHeight: 32_768,
+    maxPixels: 100_000_000,
     scrollTimeout: 15_000,
     readyTimeout: 10_000,
   },

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import { AVIF_CHROMA_SUBSAMPLING } from '../config/defaults.js';
+import { outputScale } from '../config/viewports.js';
 import type {
   ImageFormat,
   QualitySettings,
@@ -12,7 +13,7 @@ import type {
 
 /**
  * Capture fingerprints: a hash of everything that determines the pixels of an output file
- * (URL, emulation, rendering options, format and quality), embedded in the file as XMP.
+ * (URL, emulation, capture and output scale, rendering options, format and quality), embedded in the file as XMP.
  *
  * With `existingFiles: 'skip'`, an existing file is only reused when its fingerprint matches
  * the current settings; files produced with other settings (or without a fingerprint) are
@@ -21,7 +22,7 @@ import type {
  */
 
 /** Bump when the capture pipeline changes in a way that alters the output. */
-const RENDER_VERSION = 1;
+const RENDER_VERSION = 2;
 const XMP_NAMESPACE = 'urn:browser-capture:1.0';
 const XMP_KEYWORD = 'XML:com.adobe.xmp';
 
@@ -72,6 +73,7 @@ export function captureFingerprint(
       width: viewport.width,
       height: viewport.height,
       deviceScaleFactor: viewport.deviceScaleFactor,
+      outputScaleFactor: outputScale(viewport),
       emulation: viewport.emulation,
       isMobile: viewport.isMobile,
       hasTouch: viewport.hasTouch,

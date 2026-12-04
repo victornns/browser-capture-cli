@@ -10,7 +10,7 @@ export interface CustomViewport {
   name: string;
   width: number;
   height: number;
-  /** Default: `1`. */
+  /** Capture scale (physical pixels per CSS pixel). Default: the global `deviceScaleFactor`, else `1`. */
   deviceScaleFactor?: number;
 }
 
@@ -30,7 +30,14 @@ export interface Viewport {
   name: string;
   width: number;
   height: number;
+  /** Capture scale: physical pixels per CSS pixel rendered by Chromium. */
   deviceScaleFactor: number;
+  /**
+   * Output scale: pixels per CSS pixel in the exported files (`≤ deviceScaleFactor`). Lower values
+   * downscale the capture with Lanczos3 (supersampling). Set on resolved viewports; when absent,
+   * equal to `deviceScaleFactor`.
+   */
+  outputScaleFactor?: number;
   /** `responsive`: window size only. `device`: full device emulation. */
   emulation: 'responsive' | 'device';
   isMobile: boolean;
@@ -72,11 +79,14 @@ export interface QualitySettings {
 
 export interface CaptureLimits {
   /**
-   * Maximum image height in physical pixels (CSS height × deviceScaleFactor). Taller pages are
-   * truncated with a warning. Default: `16383` (the largest height WebP and AVIF can encode).
+   * Maximum captured height in physical pixels (CSS height × deviceScaleFactor), a memory
+   * protection. Taller pages are truncated with a `PAGE_TRUNCATED` warning. Pages taller than
+   * a single Chromium capture allows are captured in tiles and stitched. Default: `32768`
+   * (16384 CSS pixels at scale 2). Format limits (e.g. 16383 px for WebP/AVIF) apply separately
+   * to each exported file.
    */
   maxHeight?: number;
-  /** Maximum image area in physical pixels. Default: `50_000_000`. */
+  /** Maximum captured image area in physical pixels (memory protection). Default: `100_000_000`. */
   maxPixels?: number;
   /** Maximum time spent auto-scrolling, in milliseconds. Default: `15000`. */
   scrollTimeout?: number;
@@ -155,6 +165,17 @@ export interface NetworkSettings {
 export interface TargetSettings {
   /** Viewports to capture. Default: `['mobile', 'tablet', 'desktop', 'wide']`. */
   viewports?: ViewportInput[];
+  /**
+   * Capture scale for preset viewports and custom viewports without their own
+   * `deviceScaleFactor` (device viewports keep the descriptor's). Default: presets `2`, custom `1`.
+   */
+  deviceScaleFactor?: number;
+  /**
+   * Output scale in pixels per CSS pixel; must not exceed the capture scale of any viewport.
+   * E.g. `deviceScaleFactor: 2, outputScaleFactor: 1` renders at 2× and exports 1× files
+   * (supersampling). Default: the capture scale (no resampling).
+   */
+  outputScaleFactor?: number;
   /** Output formats, all derived from a single PNG capture. Default: `['png', 'webp']` (both lossless). */
   formats?: ImageFormat[];
   quality?: QualitySettings;
@@ -266,6 +287,8 @@ export interface ResolvedCrawlSettings {
 /** Settings after merging all layers, before viewports are resolved. */
 export interface MergedTargetSettings {
   viewports: ViewportInput[];
+  deviceScaleFactor: number | undefined;
+  outputScaleFactor: number | undefined;
   formats: ImageFormat[];
   quality: Required<QualitySettings>;
   fullPage: boolean;

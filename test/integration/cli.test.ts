@@ -131,6 +131,8 @@ describe('CLI', () => {
         dir,
         '--formats',
         'png',
+        '--scale',
+        '1',
         '--allow-private-network',
       ]);
       expect(code).toBe(0);
@@ -186,7 +188,9 @@ describe('CLI', () => {
         `export default ${JSON.stringify({
           output,
           network: { allowPrivateNetwork: true },
-          domains: { '127.0.0.1': { viewports: ['tablet'], formats: ['png'] } },
+          domains: {
+            '127.0.0.1': { viewports: ['tablet'], formats: ['png'], deviceScaleFactor: 1 },
+          },
         })};`
       );
 
@@ -212,13 +216,13 @@ describe('CLI', () => {
       );
       const { code } = await run(['capture', '-c', config]);
       expect(code).toBe(0);
-      // Default viewports: all four presets.
+      // Default viewports: all four presets, captured at 2×.
       const host = hostDir(server.url('/'));
       expect(listFiles(dir).filter((f) => f.endsWith('.png'))).toEqual([
-        `${host}/contact/desktop-1440x900.png`,
-        `${host}/contact/mobile-420x932.png`,
-        `${host}/contact/tablet-768x1024.png`,
-        `${host}/contact/wide-1920x1080.png`,
+        `${host}/contact/desktop-1440x900@2x.png`,
+        `${host}/contact/mobile-420x932@2x.png`,
+        `${host}/contact/tablet-768x1024@2x.png`,
+        `${host}/contact/wide-1920x1080@2x.png`,
       ]);
     });
 
@@ -229,7 +233,11 @@ describe('CLI', () => {
         '--formats',
         'png,webp,avif',
         '--viewports',
-        'desktop,og=1200x630@2',
+        'desktop,og=1200x630@2,thumb=400x300',
+        '--scale',
+        '3',
+        '--output-scale',
+        '1',
         '--no-full-page',
         '--webp-quality',
         '70',
@@ -240,26 +248,35 @@ describe('CLI', () => {
         '--allow-private-network',
       ]);
       expect(code).toBe(0);
-      expect(stderr).toContain('files: 6/6 written');
+      expect(stderr).toContain('files: 9/9 written');
       const index = `${hostDir(server.url('/'))}/index`;
+      // --scale applies to presets and custom viewports without @SCALE; og keeps its own.
       expect(listFiles(dir)).toEqual([
-        `${index}/desktop-1440x900-viewport.avif`,
-        `${index}/desktop-1440x900-viewport.png`,
-        `${index}/desktop-1440x900-viewport.webp`,
-        `${index}/og-1200x630@2x-viewport.avif`,
-        `${index}/og-1200x630@2x-viewport.png`,
-        `${index}/og-1200x630@2x-viewport.webp`,
+        `${index}/desktop-1440x900@3x-out1x-viewport.avif`,
+        `${index}/desktop-1440x900@3x-out1x-viewport.png`,
+        `${index}/desktop-1440x900@3x-out1x-viewport.webp`,
+        `${index}/og-1200x630@2x-out1x-viewport.avif`,
+        `${index}/og-1200x630@2x-out1x-viewport.png`,
+        `${index}/og-1200x630@2x-out1x-viewport.webp`,
+        `${index}/thumb-400x300@3x-out1x-viewport.avif`,
+        `${index}/thumb-400x300@3x-out1x-viewport.png`,
+        `${index}/thumb-400x300@3x-out1x-viewport.webp`,
       ]);
-      const og = await sharp(path.join(dir, index, 'og-1200x630@2x-viewport.webp')).metadata();
-      expect([og.width, og.height]).toEqual([2400, 1260]);
+      const og = await sharp(
+        path.join(dir, index, 'og-1200x630@2x-out1x-viewport.webp')
+      ).metadata();
+      expect([og.width, og.height]).toEqual([1200, 630]);
       const desktop = await sharp(
-        path.join(dir, index, 'desktop-1440x900-viewport.avif')
+        path.join(dir, index, 'desktop-1440x900@3x-out1x-viewport.avif')
       ).metadata();
       expect([desktop.width, desktop.height]).toEqual([1440, 900]);
     });
 
     it.each([
       [['--formats', 'gif'], 'unknown format'],
+      [['--scale', 'x'], 'positive number'],
+      [['--scale', '8'], 'deviceScaleFactor'],
+      [['--scale', '1', '--output-scale', '2'], 'upscaling is not supported'],
       [['--viewports', 'og=1200'], 'malformed custom viewport'],
       [['--viewports', 'og=10x10'], 'custom viewport below the minimum size'],
       [['--viewports', 'a=800x600,A=900x600'], 'duplicate viewport names'],
@@ -374,12 +391,12 @@ describe('CLI', () => {
       expect(code).toBe(0);
       expect(stderr).toContain('stop: max-pages');
       const host = hostDir(server.url('/'));
-      // Default formats: lossless PNG and WebP.
+      // Defaults: lossless PNG and WebP, presets at 2×.
       expect(listFiles(dir)).toEqual([
-        `${host}/about/mobile-420x932.png`,
-        `${host}/about/mobile-420x932.webp`,
-        `${host}/index/mobile-420x932.png`,
-        `${host}/index/mobile-420x932.webp`,
+        `${host}/about/mobile-420x932@2x.png`,
+        `${host}/about/mobile-420x932@2x.webp`,
+        `${host}/index/mobile-420x932@2x.png`,
+        `${host}/index/mobile-420x932@2x.webp`,
       ]);
     });
   });

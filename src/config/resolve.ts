@@ -141,7 +141,13 @@ export function resolveTargetSettings(
   layers: TargetSettingsLayers = {}
 ): ResolvedTargetSettings {
   const merged = mergeTargetSettings(url, layers);
-  return { ...merged, viewports: resolveViewports(merged.viewports, merged.limits) };
+  return {
+    ...merged,
+    viewports: resolveViewports(merged.viewports, merged.limits, {
+      deviceScaleFactor: merged.deviceScaleFactor,
+      outputScaleFactor: merged.outputScaleFactor,
+    }),
+  };
 }
 
 /**

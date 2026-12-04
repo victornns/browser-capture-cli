@@ -161,6 +161,10 @@ describe('captureFingerprint', () => {
     expect(fp(settings({ userAgent: 'Custom' }))).not.toBe(fp());
     expect(fp(settings(), 'webp')).not.toBe(fp());
     expect(fp(settings({ quality: { webp: 10 } }), 'webp')).not.toBe(fp(settings(), 'webp'));
+    // Capture scale and output scale are distinct inputs.
+    expect(fp(settings({ deviceScaleFactor: 1 }))).not.toBe(fp());
+    expect(fp(settings({ outputScaleFactor: 1 }))).not.toBe(fp());
+    expect(fp(settings({ deviceScaleFactor: 1 }))).not.toBe(fp(settings({ outputScaleFactor: 1 })));
   });
 
   it('ignores settings that do not affect a given file', () => {

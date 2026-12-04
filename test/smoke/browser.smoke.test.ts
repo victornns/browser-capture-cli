@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import type { Browser, BrowserContext } from 'puppeteer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchBrowser } from '../../src/browser/session.js';
-import { DEFAULT_RUN_SETTINGS, VIEWPORTS } from '../../src/config/defaults.js';
+import { DEFAULT_RUN_SETTINGS } from '../../src/config/defaults.js';
 import { resolveTargetSettings } from '../../src/config/resolve.js';
 import { crawlFrom } from '../../src/crawler/crawler.js';
 import { OutputRegistry } from '../../src/screenshot/naming.js';
@@ -30,6 +30,7 @@ describe('Chromium smoke test', () => {
       crawl: { maxDepth: 1, delay: 0 },
       network: { allowPrivateNetwork: true },
       formats: ['png'],
+      deviceScaleFactor: 1,
       delay: 0,
     },
   });
@@ -64,15 +65,16 @@ describe('Chromium smoke test', () => {
   });
 
   it('navigates and captures a full-page screenshot', async () => {
+    const desktop = settings.viewports.find((v) => v.name === 'desktop')!; // scale 1 (explicit)
     const result = await takeScreenshot(context, {
       url: server.url('/'),
-      viewport: VIEWPORTS.desktop,
+      viewport: desktop,
       settings,
       guard,
       outputDir,
       plan: new OutputRegistry().plan(
         server.url('/'),
-        { viewport: VIEWPORTS.desktop, fullPage: true, colorScheme: 'light' },
+        { viewport: desktop, fullPage: true, colorScheme: 'light' },
         ['png']
       ),
       existingFiles: 'skip',
@@ -86,7 +88,7 @@ describe('Chromium smoke test', () => {
     ]);
     expect(server.hits).toContain('/');
     expect(pngSize(fs.readFileSync(result.path))).toEqual({
-      width: VIEWPORTS.desktop.width,
+      width: desktop.width,
       height: PAGE_HEIGHT,
     });
   });

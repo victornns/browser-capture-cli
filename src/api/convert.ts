@@ -286,6 +286,7 @@ async function convertImage(
       signal,
     }
   );
+  warnings.push(...exported.warnings);
   if (exported.aborted) throw signal?.reason ?? new DOMException('Aborted', 'AbortError');
   return result(ordered([...settled, ...exported.files.map(stripCaptureFields)]));
 }

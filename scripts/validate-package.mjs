@@ -213,7 +213,7 @@ try {
   const shots = fs.readdirSync(path.join(consumer, 'shots'), { recursive: true }).map(String);
   for (const format of ['png', 'webp', 'avif']) {
     check(
-      shots.some((file) => file.endsWith(`mobile-420x932.${format}`)),
+      shots.some((file) => file.endsWith(`mobile-420x932@2x.${format}`)),
       `${format} written`
     );
   }
@@ -235,7 +235,7 @@ try {
     .map(String);
   for (const format of ['png', 'webp']) {
     check(
-      converted.some((file) => file.endsWith(`mobile-420x932.${format}`)),
+      converted.some((file) => file.endsWith(`mobile-420x932@2x.${format}`)),
       `converted ${format} written`
     );
   }
